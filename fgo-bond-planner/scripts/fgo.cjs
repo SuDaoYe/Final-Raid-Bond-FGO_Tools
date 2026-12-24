@@ -70,7 +70,7 @@ function validateExpression(expr, ces, depth = 0) {
 }
 
 function makePlan(data, supplied, quest) {
-  const servants = new Set(data.servants.map((s)=>s.id));
+  const servants = new Map(data.servants.map((s)=>[s.id,s]));
   const ces = new Set(data.ces.map((c)=>c.id));
   assert(Array.isArray(supplied.rows) && supplied.rows.length > 0, "请在 rows 中提供从者池。");
   const rows = supplied.rows.map((row) => {
@@ -79,7 +79,11 @@ function makePlan(data, supplied, quest) {
     assert(["auto","front","back","off"].includes(position), `从者 ${row.id} 的 position 无效。`);
     const lockedCe = row.lockedCe ?? 0;
     assert(lockedCe === -1 || lockedCe === 0 || ces.has(lockedCe), `找不到锁定礼装编号 ${lockedCe}。`);
-    return {id:row.id, position, lockedCe, combatCost:amount(row,"combatCost",12,0,30),
+    const lockedGrandCe=row.lockedGrandCe??0;
+    assert(lockedGrandCe===-2 || lockedGrandCe===0 || ces.has(lockedGrandCe), `找不到奖励礼装编号 ${lockedGrandCe}。`);
+    const bondCe=row.bondCe??0;
+    assert(bondCe===0||servants.get(row.id).bondGear?.some((c)=>c.id===bondCe), `从者 ${row.id} 的专属绊礼装编号无效。`);
+    return {id:row.id, position, lockedCe, lockedGrandCe, bondCe, combatCost:amount(row,"combatCost",12,0,30),
       room:row.room == null ? null : amount(row,"room"), bonus:amount(row,"bonus",0),
       maxBond:toggle(row,"maxBond",false), grand:toggle(row,"grand",false)};
   });
@@ -94,13 +98,18 @@ function makePlan(data, supplied, quest) {
   for (const key of ["supportPrimary","supportSecondary"]) {
     assert(!supplied[key] || ces.has(supplied[key]), `未知助战礼装编号 ${supplied[key]}。`);
   }
+  const supportServant=supplied.supportServant??0, supportBondCe=supplied.supportBondCe??0;
+  assert(supportServant===0||servants.has(supportServant), `未知助战从者编号 ${supportServant}。`);
+  assert(supportBondCe===0||servants.get(supportServant)?.bondGear?.some((c)=>c.id===supportBondCe),
+    "助战绊礼装需要填写对应的助战从者和专属绊礼装编号。");
   const goal = supplied.goal ?? 0;
   assert(!goal || rows.some((r)=>r.id === goal && r.position !== "off"), "主刷从者应在可上场的自有从者池内。");
   const minutes=amount(supplied,"minutes",0,0,100000,false), apBudget=amount(supplied,"apBudget",0);
   return {
     rows, cards:ceIds("cards"), unmlb:ceIds("unmlb"), support, goal, minutes, apBudget,
-    demo:toggle(supplied,"demo",false), supportName:String(supplied.supportName ?? ""),
+    demo:toggle(supplied,"demo",false), supportName:String(supplied.supportName || servants.get(supportServant)?.name || ""),
     supportGrand:toggle(supplied,"supportGrand",false),
+    supportServant, supportBondCe,
     supportMlb:toggle(supplied,"supportMlb",true), supportMlb2:toggle(supplied,"supportMlb2",true),
     supportPrimary:supplied.supportPrimary ?? 0, supportSecondary:supplied.supportSecondary ?? 0,
     base:amount(supplied,"base",quest?.bond), ap:amount(supplied,"ap",quest?.ap,0,999),
@@ -117,17 +126,18 @@ function makePlan(data, supplied, quest) {
 function solve(data, config) {
   const {rows,cards,support} = E.resolveBondInputs(data, config);
   const out = E.optimizeBond(rows,cards,support,config);
-  const equip = (c) => c ? {id:c.id,name:c.name,cost:c.cost,mlb:c.mlb ?? null} : null;
+  const equip = (c,cost) => c ? {id:c.id,name:c.name,cost:cost ?? c.cost,mlb:c.mlb ?? null} : null;
   return {
     budget:out.budget, cost:out.cost, costLimit:config.cost, complete:out.complete, combinations:out.examined,
     demo:config.demo, goal:config.goal, effectiveBond:out.useful, goalBond:out.score,
     goalPerMinute:Number((out.score*60/out.budget.seconds).toFixed(2)),
     team:out.members.map((m) => ({
-      ...summary(m.row.servant), position:m.front?"front":"back", bond15:Boolean(m.row.maxBond),
-      bondPerRun:m.perRun, effectiveBond:m.useful, ce:equip(m.ce), grandCe:equip(m.grandCe),
+      ...summary(m.row.servant), position:m.front?"front":"back", bond15:Boolean(m.row.maxBond), grand:m.grand,
+      bondPerRun:m.perRun, effectiveBond:m.useful, ce:equip(m.ce), grandCe:equip(m.grandCe,0), bondCe:equip(m.bondCe,0),
     })),
-    support:support.position==="none" ? null : {position:support.position,name:config.supportName||"助战",
-      cards:support.cards.filter(Boolean).map(equip)},
+    support:support.position==="none" ? null : {position:support.position,name:config.supportName||"助战",grand:support.grand,
+      cards:support.cards.filter(Boolean).map((c)=>equip(c,0)),
+      ce:equip(support.cards[0],0), grandCe:equip(support.cards[1],0), bondCe:equip(support.dedicatedCard,0)},
   };
 }
 
@@ -144,7 +154,9 @@ function main([command, argument, ...rest]) {
   assert(Object.hasOwn(catalog.regions,region), "地区应为 CN 或 JP。");
   const meta = {region, updated:catalog.updated};
   const term = rest.join(" ");
-  if (command === "servants") return {...meta,...limitResults(find(data.servants,term,(s)=>[s.native]).map(summary))};
+  if (command === "servants") return {...meta,...limitResults(find(data.servants,term,(s)=>[s.native]).map((s)=>({
+    ...summary(s), bondGear:(s.bondGear||[]).map(({id,name})=>({id,name})),
+  })))};
   if (command === "quests") return {...meta,...limitResults(find(data.quests,term).map(questSummary))};
   if (command === "ces") {
     const describe = (e) => ({...e, ratePercent:e.rate/10, traits:e.groups.map((g)=>g.map((id)=>id<0?`非${traitName(-id)}`:traitName(id)))});
