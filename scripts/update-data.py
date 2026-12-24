@@ -19,7 +19,7 @@ def ids(traits):
     return [trait["id"] for trait in traits or []]
 
 
-def servant(entry, cn_names):
+def servant(entry, cn_names, bond_gear):
     visions = []
     modes = set()
     colors = set()
@@ -54,6 +54,7 @@ def servant(entry, cn_names):
         "rarity": entry["rarity"], "cost": entry["cost"], "atk": entry["atkMax"],
         "atkGrowth": entry["atkGrowth"], "bond": entry["bondGrowth"], "traits": sorted(set(traits)),
         "nps": visions, "npModes": sorted(modes), "npCards": sorted(colors),
+        "bondGear": [bond_gear[item] for item in entry.get("bondEquips", []) if item in bond_gear],
         "face": entry.get("extraAssets", {}).get("faces", {}).get("ascension", {}).get("1"),
     }
 
@@ -133,10 +134,15 @@ def main():
         cn_ces = {c["collectionNo"]: c["name"] for c in raw["cncei"]}
         all_traits = {}
         for region, servant_key, ce_key in [("CN", "cn-servants", "cncei"), ("JP", "jpnice", "jpces")]:
+            bond_gear = {
+                item["id"]: {"id": item["collectionNo"], "name": cn_ces.get(item["collectionNo"], item["name"]),
+                             "face": item.get("extraAssets", {}).get("faces", {}).get("equip", {}).get(str(item["id"]))}
+                for item in raw[ce_key] if item.get("bondEquipOwner")
+            }
             roster = []
             for entry in raw[servant_key]:
                 if entry["type"] in ("normal", "heroine") and entry["collectionNo"] > 0:
-                    roster.append(servant(entry, cn_names))
+                    roster.append(servant(entry, cn_names, bond_gear))
                     for tag in entry["traits"]:
                         all_traits[tag["id"]] = tag["name"]
             ces = []

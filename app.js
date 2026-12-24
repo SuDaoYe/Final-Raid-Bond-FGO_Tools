@@ -72,9 +72,9 @@
       quest:4000806, base:5436, ap:40, event:80593, runs:30, apBudget:0, minutes:0, seconds:85,
       tea:10, teaMultiplier:2, cost:114, rate:0, flat:0, rateCap:5000, aura:250,
       grand:true, frontBonus:true, support:"front", supportName:"", supportGrand:false,
-      supportPrimary:910, supportSecondary:0, supportMlb:true, supportMlb2:true, goal:0, demo:true,
+      supportPrimary:910, supportSecondary:0, supportBondCe:0, supportMlb:true, supportMlb2:true, goal:0, demo:true,
       cards:[910,330,1949,2052,2209,2437,2509,100].filter((id) => ces.has(id)), unmlb:[], pace:{},
-      rows:[{id:206,position:"front",grand:true},{id:215,position:"front"},{id:1,position:"back",room:0},
+      rows:[{id:206,position:"front",grand:true,bondCe:servants.get(206)?.bondGear?.[0]?.id||0},{id:215,position:"front"},{id:1,position:"back",room:0},
         ...[25,117,257,112,159,98,56,196,156].map((id)=>({id}))].filter((r)=>servants.has(r.id)),
     };
   }
@@ -159,6 +159,7 @@
   }
 
   function renderRoster() {
+    const detailsOpen=$("roster-editor").querySelector("details")?.open;
     const rows = bond.rows.map((r) => {
       const s = servants.get(r.id);
       const name = esc(s.name);
@@ -177,24 +178,36 @@
         <button type="button" id="roster-add">＋ 加入</button><button type="button" id="roster-empty">清空从者池</button></div>
       ${servantList("roster-list")}<p class="hint" id="roster-message"></p>
       <div class="scroll-table"><table class="roster-table"><thead><tr><th>从者</th><th>站位</th><th>绊 15</th><th>剩余点数</th><th>额外 %</th><th>冠位</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="hint">冠位额外礼装位作用于锁定的从者。绊 15 提供加成，有效收益计为 0。</p>
-      ${locked.length ? `<details><summary>锁定打手礼装</summary><div class="fields">
-        ${locked.map((r)=>field(`${esc(servants.get(r.id).name)}的普通礼装`,
-          `<select data-locked-ce="${r.id}">${[[0,"由计算器分配"],[-1,"自定义战斗礼装"],...ceList()].map(([id,l])=>opt(id,l,r.lockedCe||0)).join("")}</select>`)).join("")}
-        ${locked.filter((r)=>r.lockedCe===-1).map((r)=>field(`${esc(servants.get(r.id).name)}战斗礼装 COST`,`<input data-combat-cost="${r.id}" type="number" min="0" max="30" value="${r.combatCost??12}">`)).join("")}
-        </div></details>` : ""}`;
+      <p class="hint">锁定站位并勾选冠位后，可设置普通礼装、奖励礼装和专属绊礼装。普通位与奖励位都能放羁绊加成礼装。</p>
+      ${locked.length ? `<details${detailsOpen?" open":""}><summary>设置锁定从者的礼装</summary>
+        ${locked.map(renderLockedGear).join("")}</details>` : ""}`;
+  }
+
+  function renderLockedGear(row) {
+    const s=servants.get(row.id);
+    const picker=(key,options)=>`<select data-gear-servant="${s.id}" data-gear-key="${key}">${options.map(([id,name])=>opt(id,name,row[key]||0)).join("")}</select>`;
+    const ceOptions=ceList(), grand=bond.grand&&row.grand;
+    return `<div class="locked-gear"><h3>${esc(s.name)}</h3><div class="fields">
+      ${field("普通礼装（计 COST）",picker("lockedCe",[[0,"由计算器分配"],[-1,"自定义战斗礼装"],...ceOptions]))}
+      ${row.lockedCe===-1?field("战斗礼装 COST",`<input data-combat-cost="${s.id}" type="number" min="0" max="30" value="${row.combatCost??12}">`):""}
+      ${grand?field("奖励礼装（免 COST）",picker("lockedGrandCe",[[0,"由计算器分配"],[-2,"留空"],...ceOptions])):""}
+      ${grand?field("专属绊礼装（免 COST）",picker("bondCe",[[0,"未设置"],...(s.bondGear||[]).map((c)=>[c.id,c.name])])):""}
+    </div></div>`;
   }
 
   function renderGear() {
     const o = [[0,"空礼装位"],...ceList()], b = bond;
+    const supportServant=findServant(b.supportName);
+    const supportCrown=b.support!=="none"&&b.grand&&b.supportGrand;
     $("gear-editor").innerHTML = `<div class="fields">
       ${field("助战站位",select("support",[["front","前排"],["back","后排"],["none","无助战"]],b.support))}
-      ${field("助战称呼",`<input id="supportName" value="${esc(b.supportName)}" placeholder="例如 奥伯龙">`)}
-      ${field("助战礼装",select("supportPrimary",o,b.supportPrimary))}
-      ${b.supportGrand&&b.grand ? field("助战冠位礼装",select("supportSecondary",o,b.supportSecondary)) : ""}</div>
+      ${field("助战称呼",`<input id="supportName" list="roster-list" value="${esc(b.supportName)}" placeholder="例如 奥伯龙">`)}
+      ${field("助战普通礼装",select("supportPrimary",o,b.supportPrimary))}
+      ${supportCrown ? field("助战奖励礼装",select("supportSecondary",o,b.supportSecondary)) : ""}
+      ${supportCrown ? field("助战专属绊礼装",select("supportBondCe",[[0,supportServant?"未设置":"先填写助战从者名"],...(supportServant?.bondGear||[]).map((c)=>[c.id,c.name])],b.supportBondCe)) : ""}</div>
       <div class="actions">${check("supportMlb","助战礼装满破",b.supportMlb)}
         ${b.grand ? check("supportGrand","冠位助战",b.supportGrand) : ""}
-        ${b.supportGrand&&b.grand ? check("supportMlb2","冠位位礼装满破",b.supportMlb2) : ""}</div>
+        ${supportCrown ? check("supportMlb2","助战奖励礼装满破",b.supportMlb2) : ""}</div>
       <details><summary id="ce-summary">编辑自有羁绊礼装池（${b.cards.length} 张）</summary>
         <div class="inline-form"><input id="ce-search" placeholder="筛选礼装名称" aria-label="筛选礼装"><button class="text-button" type="button" id="ce-empty">清空礼装池</button></div>
         <div class="scroll-table" id="ce-pool"></div></details>`;
@@ -230,8 +243,20 @@
     return true;
   }
 
+  function bondConfig() {
+    const supportServant=findServant(bond.supportName);
+    return {...bond,supportServant:supportServant?.id||0,
+      supportBondCe:supportServant?.bondGear?.some((c)=>c.id===bond.supportBondCe)?bond.supportBondCe:0};
+  }
+
   function bondInputs() {
-    return E.resolveBondInputs(R,bond);
+    return E.resolveBondInputs(R,bondConfig());
+  }
+
+  function teamGear(primary, reward, bondCard, crown) {
+    const marks=crown?[[primary,"普通"],[reward,"奖励"],[bondCard,"专属绊"]]:[[primary,""]];
+    return marks.map(([item,label])=>`<span class="icon-label">${item?icon(item,"ce",true):""}
+      <span>${label?`${label} · `:""}${item?esc(item.name):"空"}</span></span>`).join("");
   }
 
   function compareRaid() {
@@ -281,15 +306,15 @@
           if (!members.length&&!friend) continue;
           html += `<h3 class="section-label">${front?"前排":"后排"}</h3>`;
           for (const m of members) {
-            const gear = [m.ce,m.grandCe].filter(Boolean).map((card)=>`<span class="icon-label">${icon(card,"ce",true)}${card===m.grandCe?"冠位 · ":""}${esc(card.name)}</span>`).join("");
+            const gear=teamGear(m.ce,m.grandCe,m.bondCe,m.grand);
             html += `<div class="team-line"><div class="icon-label">${icon(m.row.servant,"servant")}<div><strong>${esc(m.row.servant.name)}</strong>
               <div class="small">${fmt(m.perRun)} / 局${m.row.maxBond?"，绊 15 已满":""}</div></div></div><span class="points">+${fmt(m.useful)}</span>
-              <div class="team-gear small">${gear||"空礼装位"}</div></div>`;
+              <div class="team-gear small">${gear}</div></div>`;
           }
           if (friend) {
             const s=findServant(bond.supportName);
-            const gear=support.cards.filter(Boolean).map((c)=>`<span class="icon-label">${icon(c,"ce",true)}${esc(c.name)}</span>`).join("");
-            html += `<div class="team-line"><div class="icon-label">${s?icon(s,"servant"):""}<strong>${esc(bond.supportName||"助战")}</strong></div><div class="team-gear small">${gear||"空礼装位"}</div></div>`;
+            const gear=teamGear(support.cards[0],support.cards[1],support.dedicatedCard,support.grand);
+            html += `<div class="team-line"><div class="icon-label">${s?icon(s,"servant"):""}<strong>${esc(bond.supportName||"助战")}</strong></div><div class="team-gear small">${gear}</div></div>`;
           }
         }
         html += r.complete ? hint("已遍历当前约束下的有效礼装组合与站位。整个计划使用同一队伍。")
@@ -325,6 +350,7 @@
       const q=quests.get(bond.quest);
       if (q) Object.assign(bond,{base:q.bond,ap:q.ap,event:q.event,grand:q.grand});
       renderBondSettings();
+      renderRoster();
       renderGear();
     } else if (t.dataset.raidPace) {
       bond.pace[t.dataset.raidPace]=Math.trunc(num(t.value,bond.seconds,1,86400));
@@ -334,14 +360,13 @@
     } else if (t.dataset.rowField) {
       const r=bond.rows.find((row)=>row.id===Number(t.closest("tr").dataset.row)), k=t.dataset.rowField;
       r[k]=t.type==="checkbox"?t.checked:k==="position"?t.value:k==="room"?(t.value===""?null:Math.trunc(num(t.value,0,0))):Math.round(num(t.value,0,0)*10);
-      if (k==="position") renderRoster();
-    } else if (t.dataset.lockedCe || t.dataset.combatCost) {
-      const r=bond.rows.find((row)=>row.id===Number(t.dataset.lockedCe||t.dataset.combatCost));
+      if (k==="position"||k==="grand") renderRoster();
+    } else if (t.dataset.gearServant || t.dataset.combatCost) {
+      const r=bond.rows.find((row)=>row.id===Number(t.dataset.gearServant||t.dataset.combatCost));
       if (t.dataset.combatCost) r.combatCost=Math.trunc(num(t.value,12,0,30));
       else {
-        r.lockedCe=Number(t.value);
-        renderRoster();
-        $("roster-editor").querySelector("details").open=true;
+        r[t.dataset.gearKey]=Number(t.value);
+        if (t.dataset.gearKey==="lockedCe") renderRoster();
       }
     } else if (t.dataset.ownedCe || t.dataset.mlbCe) {
       const key=t.dataset.ownedCe?"cards":"unmlb", id=Number(t.dataset.ownedCe||t.dataset.mlbCe);
@@ -349,11 +374,15 @@
       if (t.dataset.ownedCe?t.checked:!t.checked) bond[key].push(id);
       $("ce-summary").textContent=`编辑自有羁绊礼装池（${bond.cards.length} 张）`;
       if (t.dataset.mlbCe) renderCePool();
-    } else if (["goal","supportPrimary","supportSecondary"].includes(t.id)) {
+    } else if (["goal","supportPrimary","supportSecondary","supportBondCe"].includes(t.id)) {
       bond[t.id]=Number(t.value);
+    } else if (t.id==="supportName") {
+      bond.supportBondCe=bondConfig().supportBondCe;
+      renderGear();
     } else if (["support","frontBonus","grand","supportGrand","supportMlb","supportMlb2"].includes(t.id)) {
       bond[t.id]=t.type==="checkbox"?t.checked:t.value;
-      if (["grand","supportGrand"].includes(t.id)) renderGear();
+      if (t.id==="grand") renderRoster();
+      if (["support","grand","supportGrand"].includes(t.id)) renderGear();
     } else return;
     stale();
   });
@@ -385,7 +414,7 @@
   });
   $("bond-reset").addEventListener("click",()=>{ bond=defaultBond();save();renderBond(); });
   $("export-agent").addEventListener("click",()=>{
-    const exportData = {version:1, region, ...bond};
+    const exportData = {version:1, region, ...bondConfig()};
     const url=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:"application/json"}));
     const a=document.createElement("a");
     a.href=url;

@@ -86,20 +86,31 @@
     const ces = new Map(data.ces.map((c) => [c.id, c]));
     const normal = new Set(config.unmlb || []);
     const card = (id, mlb = !normal.has(id)) => ces.has(id) ? {...ces.get(id), mlb} : null;
+    const bondCard = (servant, id) => {
+      if (!id) return null;
+      const found = servant?.bondGear?.find((item) => item.id === id);
+      if (!found) throw new Error("专属绊礼装应属于装备它的冠位从者。");
+      return {...found, cost:0, mlb:true};
+    };
     const rows = config.rows.map((row) => {
       const servant = servants.get(row.id);
       const lockedCard = row.lockedCe === -1
         ? {id:-row.id, name:"自定义战斗礼装", cost:row.combatCost ?? 12, effects:[[],[]]}
         : card(row.lockedCe);
+      const grand = config.grand && row.grand && ["front","back"].includes(row.position);
       return {...row, servant, lockedCard, enabled:row.position !== "off",
+        rewardCard:grand ? card(row.lockedGrandCe) : null,
+        dedicatedCard:grand ? bondCard(servant,row.bondCe) : null,
         position:row.position === "off" ? "auto" : row.position || "auto"};
     });
     const cards = config.cards.map((id) => card(id)).filter(Boolean);
+    const supportGrand = config.support !== "none" && config.grand && config.supportGrand;
     const supportCards = config.support === "none" ? [] : [
       card(config.supportPrimary, config.supportMlb),
-      config.grand && config.supportGrand ? card(config.supportSecondary, config.supportMlb2) : null,
+      supportGrand ? card(config.supportSecondary, config.supportMlb2) : null,
     ];
-    return {rows, cards, support:{position:config.support, grand:config.supportGrand, cards:supportCards}};
+    const dedicatedCard = supportGrand ? bondCard(servants.get(config.supportServant),config.supportBondCe) : null;
+    return {rows, cards, support:{position:config.support, grand:Boolean(supportGrand), cards:supportCards, dedicatedCard}};
   }
 
   function loadouts(cards, locked, normalSlots, grandSlots, minCost, config, visit) {
@@ -157,9 +168,13 @@
     const backLocked = locked.length - frontLocked;
     if (frontLocked > frontSlots || backLocked > backSlots) throw new Error("锁定的前排或后排人数超出了可用位置。");
 
-    const lockedCards = locked.map((row) => row.lockedCard).filter(Boolean);
+    const grand = config.grand ? locked.filter((row) => row.grand) : [];
+    const openGrand = grand.filter((row) => !row.rewardCard && row.lockedGrandCe !== -2);
+    const normalLocks = locked.map((row) => row.lockedCard).filter(Boolean);
+    const rewardLocks = grand.map((row) => row.rewardCard).filter(Boolean);
+    const lockedCards = normalLocks.concat(rewardLocks);
     if (new Set(lockedCards.map((card) => card.id)).size !== lockedCards.length) {
-      throw new Error("有两名锁定从者选了同一张自有礼装。");
+      throw new Error("多个礼装位锁定了同一张自有礼装。");
     }
     if (support.cards.filter(Boolean).length > (config.grand && support.grand ? 2 : 1)) {
       throw new Error("助战的第二张礼装需要启用冠位编成并将助战设为冠位。");
@@ -167,8 +182,6 @@
     if (support.cards[0] && support.cards[1] && support.cards[0].id === support.cards[1].id) {
       throw new Error("助战的两个礼装位需要使用不同礼装。");
     }
-    const grand = config.grand ? locked.filter((row) => row.grand) : [];
-    const grandSlots = grand.length;
     const candidateCards = cards.filter((card) => !lockedCards.some((lockedCard) => lockedCard.id === card.id));
     const lockedCost = sum(locked.map((row) => row.servant.cost));
     const supportEffects = support.position === "none" ? []
@@ -184,8 +197,8 @@
     for (let ownCount = locked.length || 1; ownCount <= Math.min(maxOwn, available.length); ownCount += 1) {
       const n = ownCount - locked.length;
       const minCost = lockedCost + sum(minOptional.slice(0, n));
-      if (minCost + sum(lockedCards.map((card) => card.cost)) > config.cost) continue;
-      const search = loadouts(candidateCards, lockedCards, ownCount, grandSlots, minCost, config, (gear) => {
+      if (minCost + sum(normalLocks.map((card) => card.cost)) > config.cost) continue;
+      const search = loadouts(candidateCards, normalLocks, ownCount, openGrand.length, minCost, config, (gear) => {
         const effects = supportEffects.concat(lockedEffects, gear.paid.concat(gear.extra)
           .flatMap((card) => activeEffects(card, config.event, false)));
         for (let aura = 0; aura <= Math.min(n, possibleAura); aura += 1) {
@@ -263,9 +276,12 @@
     if (!best) throw new Error("没有符合 COST 上限和锁定位置的队伍。");
     const paid = [...best.gear.paid];
     const extra = [...best.gear.extra];
-    best.members = best.members.sort((a, b) => Number(b.front) - Number(a.front)).map((m) => ({
-      ...m, ce: m.row.lockedCard || paid.shift(), grandCe: grand.includes(m.row) ? extra.shift() : undefined,
-    }));
+    best.members = best.members.sort((a, b) => Number(b.front) - Number(a.front)).map((m) => {
+      const crown = grand.includes(m.row);
+      return {...m, grand:crown, ce:m.row.lockedCard || paid.shift(),
+        grandCe:crown ? m.row.rewardCard || (openGrand.includes(m.row) ? extra.shift() : undefined) : undefined,
+        bondCe:crown ? m.row.dedicatedCard : undefined};
+    });
     return {...best, budget, complete, examined};
   }
 
