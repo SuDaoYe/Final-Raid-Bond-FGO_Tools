@@ -1,0 +1,8 @@
+.env
+.env.*
+*.log
+*.tmp
+*.download
+__pycache__/
+node_modules/
+fgo-bond-*.json

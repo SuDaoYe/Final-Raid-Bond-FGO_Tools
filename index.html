@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>FGO Tools</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data/catalog.js"></script>
+  <script defer src="data/icons.js"></script>
+  <script defer src="engine.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="wordmark" href="#bond"><span class="mark" aria-hidden="true"><i></i></span>FGO Tools</a>
+      <nav aria-label="工作区">
+        <a href="#bond" data-tab="bond">羁绊编队</a>
+        <a href="#search" data-tab="search">从者检索</a>
+        <a href="#damage" data-tab="damage">关卡伤害</a>
+        <a href="#resources" data-tab="resources">项目与网站</a>
+      </nav>
+      <label class="region"><span class="sr-only">数据服</span><select id="region"><option value="CN">国服</option><option value="JP">日服</option></select></label>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section id="bond" class="page" aria-labelledby="bond-title">
+      <div class="page-intro">
+        <div><h1 id="bond-title">柱子战羁绊规划</h1><p>锁定打手和助战，按你的 COST、茶壶和可刷时间求解站位与礼装。</p></div>
+        <a href="#damage" class="outline-link" id="bond-to-damage">核对本关伤害 <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="bond-layout">
+        <div>
+          <form id="bond-settings" class="panel">
+            <div class="section-head"><h2>关卡与预算</h2><div class="header-actions"><button type="button" class="text-button" id="export-agent">导出给 Agent</button><button type="button" class="text-button" id="bond-reset">还原示例</button></div></div>
+            <div id="bond-fields"></div>
+          </form>
+          <section class="panel">
+            <div class="section-head"><h2>自有从者</h2><span class="subtle">阵容和礼装保存在当前浏览器</span></div>
+            <div id="roster-editor"></div>
+          </section>
+          <section class="panel">
+            <div class="section-head"><h2>礼装与助战</h2></div>
+            <div id="gear-editor"></div>
+          </section>
+        </div>
+        <aside class="result-panel" aria-labelledby="bond-result-title">
+          <div class="result-attached">
+            <div class="section-head"><h2 id="bond-result-title">推荐编队</h2><button type="button" id="solve-bond" class="primary">计算羁绊</button></div>
+            <div id="bond-output" aria-live="polite"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="search" class="page" aria-labelledby="search-title" hidden>
+      <div class="page-intro"><div><h1 id="search-title">从者特性检索</h1><p>按礼装加成、特性或宝具检索。组内与组间都可选择「且」或「或」。</p></div><button class="primary" id="search-example">套用混沌七骑士示例</button></div>
+      <section class="panel">
+        <div id="search-filters"></div>
+        <div id="trait-groups"></div>
+        <div class="actions"><button type="button" id="add-group">＋ 添加条件组</button><button type="button" class="text-button" id="clear-filters">清空筛选</button></div>
+      </section>
+      <section class="panel">
+        <div class="section-head"><h2>筛选结果</h2><span id="result-count" class="subtle" aria-live="polite"></span></div>
+        <div id="search-results"></div>
+      </section>
+    </section>
+
+    <section id="damage" class="page" aria-labelledby="damage-title" hidden>
+      <div class="page-intro"><div><h1 id="damage-title">关卡宝具伤害</h1><p>按阶段、波次和敌人核对伤害区间与击杀概率。</p></div><a class="outline-link" href="https://chaldea.center/" target="_blank" rel="noopener">打开 Laplace 战斗模拟 <span aria-hidden="true">↗</span></a></div>
+      <div class="bond-layout damage-layout">
+        <div>
+          <section class="panel"><div class="section-head"><h2>关卡与敌人</h2></div><div id="damage-quests"></div></section>
+          <section class="panel"><div class="section-head"><h2>打手与宝具</h2></div><form id="damage-form"></form></section>
+        </div>
+        <aside class="result-panel" aria-labelledby="damage-result-title">
+          <div class="result-attached"><div class="section-head"><h2 id="damage-result-title">敌方斩杀线</h2><button type="button" class="primary" id="calc-damage">计算伤害</button></div><div id="damage-output" aria-live="polite"></div></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="resources" class="page" aria-labelledby="resources-title" hidden>
+      <div class="page-intro"><div><h1 id="resources-title">项目与网站</h1><p>羁绊规划、从者资料和战斗模拟的常用工具。</p></div></div>
+      <section class="panel">
+        <div class="section-head"><h2>让 Agent 规划羁绊</h2><a class="outline-link" href="fgo-bond-planner.zip" download>下载离线 Skill</a></div>
+        <p class="hint">在「羁绊编队」导出配置，交给已加载此 Skill 的 Agent。Agent 可以用同一套离线算法配队或对比六档。</p>
+      </section>
+      <div class="panel project-table" id="project-list"></div>
+    </section>
+    <p class="fatal" id="fatal" role="alert" hidden></p>
+    <noscript>请打开 JavaScript 后重新加载页面。</noscript>
+  </main>
+  <footer class="footer"><div>非官方 FGO 工具 <span id="catalog-meta"></span></div><a href="https://api.atlasacademy.io/" target="_blank" rel="noopener">Atlas Academy</a></footer>
+</body>
+</html>

@@ -1,0 +1,72 @@
+# 命令与 JSON 输入
+
+以下命令在技能目录中执行。项目源码目录也可直接执行这些脚本。输出是 UTF-8 JSON，出错返回非零退出码。把 `-` 作为文件名可从标准输入读 JSON。
+
+| 命令 | 查找内容 |
+| --- | --- |
+| `node scripts/fgo.cjs servants CN 埃列什基伽勒` | 按名称或图鉴编号找从者 |
+| `node scripts/fgo.cjs ces CN 迦勒底之人` | 礼装编号、加成百分比、目标特性和活动限制 |
+| `node scripts/fgo.cjs quests CN 大蛇` | 阶段 ID、AP、基础羁绊和冠位位 |
+| `node scripts/fgo.cjs traits CN 混沌` | 特性名称和 ID |
+| `node scripts/fgo.cjs search search.json` | 求值从者条件表达式 |
+| `node scripts/fgo.cjs plan roster.json` | 优化一套队伍 |
+| `node scripts/fgo.cjs compare roster.json` | 对同一根柱子的 α 至 ζ 独立规划 |
+
+查找命令省略关键词会列前 25 项，输出包含总数。关键词支持按编号精确匹配和按名称部分匹配。可用 `CN` 或 `JP`。
+
+## 配队
+
+可以直接使用网页导出的同结构 JSON。手工写输入时，`rows` 只列自己的从者，`cards` 只列自有羁绊礼装。比赛示例使用一名打手和一名辅助锁定前排，第三个前排为助战。
+
+~~~json
+{
+  "region": "CN",
+  "quest": 4000806,
+  "cost": 114,
+  "minutes": 30,
+  "seconds": 85,
+  "tea": 10,
+  "rows": [
+    {"id": 206, "position": "front", "grand": true},
+    {"id": 215, "position": "front"},
+    {"id": 196, "room": 120000},
+    {"id": 159},
+    {"id": 25}
+  ],
+  "cards": [910, 2209, 2437, 2509],
+  "support": "front",
+  "supportPrimary": 910,
+  "supportMlb": true
+}
+~~~
+
+- `quest` 取 `quests` 输出的 ID，读取基础羁绊、AP、活动 ID 与冠位开关。自定义关卡省略 `quest` 或设为 `0`，并提供 `base`、`ap`。可在已知关卡输入中覆写这些值。`cost` 为自有队伍 COST 上限。
+- `runs` 是计划局数上限。只填 `minutes` 或 `apBudget` 时，按预算推算可刷局数。`seconds` 默认为 85，`tea` 默认为 0，`teaMultiplier` 默认为 2。`compare` 用 `pace` 中以关卡 ID 为键的秒数覆盖全局 `seconds`。
+- `position` 可填 `front`、`back`、`auto` 或 `off`，默认 `auto`。`room` 是离目标剩余点数，省略按不限。`maxBond:true` 表示已绊 15，通常给队友 +25%，自身有效收益为 0。`grand:true` 为锁定成员开启冠位礼装位。`lockedCe` 可锁定普通礼装，`-1` 指自定义战斗礼装，`combatCost` 默认为 12。
+- `goal` 为主刷从者的图鉴编号，默认最大化全队。`support` 可填 `front`、`back` 或 `none`，默认无助战。`supportPrimary` 和 `supportSecondary` 填礼装 ID，第二格需 `supportGrand:true` 和冠位关。`supportMlb` 与 `supportMlb2` 默认满破。`unmlb` 列出自有的未满破礼装 ID。
+- `rate`、`aura`、`rateCap` 与每行 `bonus` 使用千分比，`200` 等于 `+20%`。`flat` 是额外固定点数。默认前排规则为前排 +20%，助战在前排时全队额外 +4%，可设 `frontBonus:false` 切换。
+- `searchLimit` 默认为每种编成规模 500 套礼装组合。结果只有在 `complete:true` 时才能称为当前约束下的最优方案。比较时 `secondsSource` 显示耗时来自档位独立输入、当前设置或默认值。
+
+## 从者检索
+
+`term`、`job`、`rarity`、`attribute` 可在表达式外额外筛选。表达式子组可递归嵌套，每组用 `and` 或 `or`。
+
+~~~json
+{
+  "region": "CN",
+  "expression": {
+    "op": "and",
+    "rules": [
+      {"kind": "trait", "value": 301},
+      {"kind": "trait", "value": 2858},
+      {"kind": "trait", "value": 2780},
+      {"op": "or", "rules": [
+        {"kind": "trait", "value": 203},
+        {"kind": "trait", "value": 304}
+      ]}
+    ]
+  }
+}
+~~~
+
+`kind` 支持 `trait`、`ce`、`class`、`attribute`、`rarity`、`npMode`、`npCard`。`ce` 的值为羁绊礼装图鉴 ID。`class` 例如 `caster`，`attribute` 可用 `sky`、`earth`、`human`、`star`、`beast`。`npMode` 可用 `aoe`、`single`、`support`。`npCard` 的 `1/2/3` 分别代表蓝／红／绿。`limit` 默认 25，输出的 `total` 是截断前的数量。

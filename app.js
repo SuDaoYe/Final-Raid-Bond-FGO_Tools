@@ -1,0 +1,845 @@
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const C = globalThis.FGO_CATALOG, E = globalThis.FGO;
+  if (!C || !E) {
+    $("fatal").hidden = false;
+    $("fatal").textContent = "目录或计算器文件缺失。请保留 data 文件夹并重新打开 index.html。";
+    return;
+  }
+  const storeKey = "fgo-tools-v1";
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(storeKey) || "{}") || {}; } catch {}
+  let region = C.regions[saved.region] ? saved.region : "CN";
+  let R, servants, ces, quests, bond, damage;
+  const defaultFilters = () => ({term:"", job:"", rarity:"", attribute:"", expression:{op:"and",rules:[{op:"or",rules:[]}]}});
+  let filters = defaultFilters();
+  let page = 1;
+  const nf = new Intl.NumberFormat("zh-CN");
+  const fmt = (value) => nf.format(value);
+  const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c]);
+  const opt = (v, label, selected) => `<option value="${esc(v)}"${String(v) === String(selected) ? " selected" : ""}>${esc(label)}</option>`;
+  const select = (id, pairs, v) => `<select id="${id}">${pairs.map(([key, name]) => opt(key, name, v)).join("")}</select>`;
+  const field = (name, inner) => `<label class="field">${name}${inner}</label>`;
+  const input = (id, v, min = 0, max = 1e9, step = 1) => `<input id="${id}" type="number" value="${esc(v)}" min="${min}" max="${max}" step="${step}">`;
+  const check = (id, label, v) => `<label class="check"><input id="${id}" type="checkbox"${v ? " checked" : ""}> ${label}</label>`;
+  const hint = (message) => `<p class="hint">${esc(message)}</p>`;
+  const fail = (message) => `<p class="fatal">${esc(message)}</p>`;
+  const link = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+  const trait = (id) => ({203:"星属性",304:"恶属性",301:"混沌",2780:"持有灵衣",2858:"七骑士"})[id] || C.traitNames[id] || `特性 ${id}`;
+  const job = (v) => E.classes[v] || v || "未知";
+  const locale = (a,b) => a.localeCompare(b,"zh-CN");
+  const num = (v, fallback = 0, min = -1e9, max = 1e9) => v === "" || !Number.isFinite(Number(v)) ? fallback : Math.min(max,Math.max(min,Number(v)));
+  const atlas = (r, q) => `https://apps.atlasacademy.io/db/${r}/quest/${q.id}/${q.phase}`;
+  const jobs = () => [...new Set(R.servants.map((s) => s.class))].map((k) => [k,job(k)]);
+  const ceList = () => [...ces.values()].sort((a,b) => locale(a.name,b.name)).map((c) => [c.id,c.name]);
+  const servantList = (id) => `<datalist id="${id}">${R.servants.map((s) => `<option value="${esc(s.name)}" label="No.${s.id} ${esc(job(s.class))}"></option>`).join("")}</datalist>`;
+  const iconSources = globalThis.FGO_ICON_SOURCES || {};
+
+  function icon(entry, kind, compact = false) {
+    const key = `${kind}/${entry?.id}`;
+    const source = iconSources[key];
+    const face = entry?.face || (entry && kind==="ce" ? ces.get(entry.id)?.face : "");
+    const atlasFace = /^https:\/\/static\.atlasacademy\.io\/(CN|JP)\/Faces\/[\w-]+\.png$/i.test(face || "") ? face : "";
+    const src = source ? `data/icons/${key}.png` : atlasFace;
+    const fallback = kind==="ce" ? "礼" : job(entry?.class || "");
+    return `<span class="game-icon${compact?" compact":""}" aria-hidden="true" title="${esc(source || (atlasFace?"Atlas Academy":""))}">
+      <span>${esc(fallback)}</span>${src ? `<img alt="" src="${esc(src)}" loading="lazy" decoding="async" ${source && atlasFace?`data-icon-fallback="${esc(atlasFace)}"`:""}>` : ""}</span>`;
+  }
+
+  document.addEventListener("error",(event)=>{
+    const img=event.target;
+    if (img.tagName!=="IMG"||!img.closest(".game-icon")) return;
+    if (img.dataset.iconFallback) {
+      const url=img.dataset.iconFallback;
+      delete img.dataset.iconFallback;
+      img.src=url;
+    } else img.remove();
+  },true);
+
+  function findServant(value) {
+    const q = value.trim().toLowerCase();
+    if (!q) return null;
+    const exact = servants.get(Number(q.startsWith("no.") ? q.slice(3) : q)) ||
+      R.servants.find((s) => s.name.toLowerCase() === q || s.native.toLowerCase() === q);
+    if (exact) return exact;
+    const matches = R.servants.filter((s) => s.name.toLowerCase().includes(q));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function defaultBond() {
+    return {
+      quest:4000806, base:5436, ap:40, event:80593, runs:30, apBudget:0, minutes:0, seconds:85,
+      tea:10, teaMultiplier:2, cost:114, rate:0, flat:0, rateCap:5000, aura:250,
+      grand:true, frontBonus:true, support:"front", supportName:"", supportGrand:false,
+      supportPrimary:910, supportSecondary:0, supportMlb:true, supportMlb2:true, goal:0, demo:true,
+      cards:[910,330,1949,2052,2209,2437,2509,100].filter((id) => ces.has(id)), unmlb:[], pace:{},
+      rows:[{id:206,position:"front",grand:true},{id:215,position:"front"},{id:1,position:"back",room:0},
+        ...[25,117,257,112,159,98,56,196,156].map((id)=>({id}))].filter((r)=>servants.has(r.id)),
+    };
+  }
+
+  function save() {
+    saved.region = region;
+    saved[region] = bond;
+    try { localStorage.setItem(storeKey, JSON.stringify(saved)); } catch {}
+  }
+
+  function bindRegion() {
+    R = C.regions[region];
+    servants = new Map(R.servants.map((s) => [s.id,s]));
+    ces = new Map(R.ces.map((c) => [c.id,c]));
+    quests = new Map(R.quests.map((q) => [q.id,q]));
+    bond = {...defaultBond(), ...saved[region]};
+    bond.rows = bond.rows.filter((r) => servants.has(r.id));
+    bond.cards = bond.cards.filter((id) => ces.has(id));
+    damage = {quest:4000806, attacker:2, wave:0, npIndex:"", level:1, oc:1, atk:servants.get(2).atk,
+      extraAtk:1000, card:2, multiplier:300, target:0, atkBuff:0, cardBuff:0, npBuff:0,
+      powerBuff:0, eventBuff:0, special:0, defense:0, cardResist:0, specialDefense:0, damageSpecial:0,
+      classOverride:0, flat:0, cut:0, manual:[], edited:{}, searched:null, error:""};
+    $("region").value = region;
+    $("catalog-meta").textContent = ` · ${region === "CN" ? "国服" : "日服"} · ${R.servants.length} 骑 · 数据 ${C.updated}`;
+    renderBond();
+    renderSearch();
+    renderDamage();
+  }
+
+  function showTab() {
+    const route = location.hash.slice(1);
+    const tab = ["bond","search","damage","resources"].includes(route) ? route : "bond";
+    document.querySelectorAll(".page").forEach((p) => { p.hidden = p.id !== tab; });
+    document.querySelectorAll("[data-tab]").forEach((a) => {
+      if (a.dataset.tab === tab) a.setAttribute("aria-current","page");
+      else a.removeAttribute("aria-current");
+    });
+    if (tab === "search") renderSearchResults();
+    window.scrollTo(0,0);
+  }
+
+  function questSelect(id, value) {
+    const raids = R.quests.filter((q) => q.raid).sort((a,b) => Math.floor((a.id-4000801)/6)-Math.floor((b.id-4000801)/6)||b.id-a.id);
+    const other = R.quests.filter((q) => !q.raid);
+    const list = (array) => array.map((q) => opt(q.id,`${q.name} (${q.id})`,value)).join("");
+    return `<select id="${id}">${opt(0,"自定义关卡",value)}${value === -1 ? opt(-1,"Atlas 导入关卡",value) : ""}
+      <optgroup label="终章柱子战 · α 至 ζ">${list(raids)}</optgroup><optgroup label="决断战与自由关卡">${list(other)}</optgroup></select>`;
+  }
+
+  function renderBond() {
+    renderBondSettings();
+    renderRoster();
+    renderGear();
+    solveBond();
+  }
+
+  function renderBondSettings() {
+    const b = bond, q = quests.get(b.quest);
+    const objectives = [[0,"全队有效羁绊"],...b.rows.map((r)=>[r.id,servants.get(r.id).name])];
+    const config = [
+      ["基础羁绊","base"],["每局 AP","ap",0,999],["计划局数上限","runs",1,10000],["每局秒数","seconds",1,86400],
+      ["剩余分钟（0 为不限）","minutes",0,1440],["可用 AP（0 为不限）","apBudget"],
+      ["茶壶数量","tea",0,10000],["自有编队 COST 上限","cost",0,300],
+    ];
+    $("bond-fields").innerHTML = `
+      ${field("关卡阶段",questSelect("bond-quest",b.quest))}
+      ${q ? `<p class="hint">基础羁绊 ${fmt(q.bond)} / ${q.ap} AP。${link(atlas(region,q),"查看 Atlas 阶段")}</p>` : ""}
+      <div class="fields">${config.map(([label,key,min,max])=>field(label,input(key,b[key],min,max))).join("")}</div>
+      ${field("优化目标",select("goal",objectives,b.goal))}
+      ${q?.raid ? '<div class="actions"><button type="button" id="compare-raid">对照同柱六档</button></div><div id="raid-comparison"></div>' : ""}
+      <details><summary>前排、冠位与额外加成</summary><div class="actions">
+        ${check("frontBonus","前排 +20%，助战在前排时全队 +4%",b.frontBonus)}
+        ${check("grand","启用冠位额外礼装位",b.grand)}</div>
+        <div class="fields">
+          ${field("全队额外羁绊 %",input("rate",b.rate/10,0,1000,.1))}
+          ${field("全队固定羁绊",input("flat",b.flat))}
+          ${field("每骑绊 15 加成 %",input("aura",b.aura/10,0,1000,.1))}
+          ${field("百分比加成上限 %",input("rateCap",b.rateCap/10,0,10000,.1))}
+          ${field("茶壶倍率",input("teaMultiplier",b.teaMultiplier,1,100,.1))}
+          ${field("活动 ID（适用礼装）",input("event",b.event))}
+        </div></details>`;
+  }
+
+  function renderRoster() {
+    const rows = bond.rows.map((r) => {
+      const s = servants.get(r.id);
+      const name = esc(s.name);
+      return `<tr data-row="${s.id}"><td><div class="icon-label">${icon(s,"servant")}<div><strong>${name}</strong><br><span class="small">${esc(job(s.class))} · COST ${s.cost}</span></div></div></td>
+        <td><select data-row-field="position" aria-label="${name}站位">${[["auto","补位池"],["front","锁前排"],["back","锁后排"],["off","排除"]].map(([k,l])=>opt(k,l,r.position||"auto")).join("")}</select></td>
+        <td><input data-row-field="maxBond" type="checkbox" aria-label="${name}绊 15"${r.maxBond ? " checked" : ""}></td>
+        <td><input data-row-field="room" type="number" min="0" placeholder="不限" value="${esc(r.room??"")}" aria-label="${name}剩余羁绊"></td>
+        <td><input data-row-field="bonus" type="number" min="0" step=".1" placeholder="0" value="${(r.bonus||0)/10}" aria-label="${name}额外羁绊百分比"></td>
+        <td><input data-row-field="grand" type="checkbox" aria-label="${name}冠位"${r.grand ? " checked" : ""}></td>
+        <td><button type="button" data-remove="${s.id}" class="text-button" aria-label="移除${name}">×</button></td></tr>`;
+    }).join("");
+    const locked = bond.rows.filter((r)=>["front","back"].includes(r.position));
+    $("roster-editor").innerHTML = `
+      ${bond.demo ? '<p class="hint warning">当前为演示配置。清空或替换为你的账号阵容和礼装后再计算。</p>' : ""}
+      <div class="inline-form"><input id="roster-lookup" list="roster-list" placeholder="从者名或图鉴编号" aria-label="加入自有从者">
+        <button type="button" id="roster-add">＋ 加入</button><button type="button" id="roster-empty">清空从者池</button></div>
+      ${servantList("roster-list")}<p class="hint" id="roster-message"></p>
+      <div class="scroll-table"><table class="roster-table"><thead><tr><th>从者</th><th>站位</th><th>绊 15</th><th>剩余点数</th><th>额外 %</th><th>冠位</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="hint">冠位额外礼装位作用于锁定的从者。绊 15 提供加成，有效收益计为 0。</p>
+      ${locked.length ? `<details><summary>锁定打手礼装</summary><div class="fields">
+        ${locked.map((r)=>field(`${esc(servants.get(r.id).name)}的普通礼装`,
+          `<select data-locked-ce="${r.id}">${[[0,"由计算器分配"],[-1,"自定义战斗礼装"],...ceList()].map(([id,l])=>opt(id,l,r.lockedCe||0)).join("")}</select>`)).join("")}
+        ${locked.filter((r)=>r.lockedCe===-1).map((r)=>field(`${esc(servants.get(r.id).name)}战斗礼装 COST`,`<input data-combat-cost="${r.id}" type="number" min="0" max="30" value="${r.combatCost??12}">`)).join("")}
+        </div></details>` : ""}`;
+  }
+
+  function renderGear() {
+    const o = [[0,"空礼装位"],...ceList()], b = bond;
+    $("gear-editor").innerHTML = `<div class="fields">
+      ${field("助战站位",select("support",[["front","前排"],["back","后排"],["none","无助战"]],b.support))}
+      ${field("助战称呼",`<input id="supportName" value="${esc(b.supportName)}" placeholder="例如 奥伯龙">`)}
+      ${field("助战礼装",select("supportPrimary",o,b.supportPrimary))}
+      ${b.supportGrand&&b.grand ? field("助战冠位礼装",select("supportSecondary",o,b.supportSecondary)) : ""}</div>
+      <div class="actions">${check("supportMlb","助战礼装满破",b.supportMlb)}
+        ${b.grand ? check("supportGrand","冠位助战",b.supportGrand) : ""}
+        ${b.supportGrand&&b.grand ? check("supportMlb2","冠位位礼装满破",b.supportMlb2) : ""}</div>
+      <details><summary id="ce-summary">编辑自有羁绊礼装池（${b.cards.length} 张）</summary>
+        <div class="inline-form"><input id="ce-search" placeholder="筛选礼装名称" aria-label="筛选礼装"><button class="text-button" type="button" id="ce-empty">清空礼装池</button></div>
+        <div class="scroll-table" id="ce-pool"></div></details>`;
+    renderCePool();
+  }
+
+  function renderCePool() {
+    const query = $("ce-search").value.trim().toLowerCase();
+    const list = [...ces.values()].filter((c)=>c.name.toLowerCase().includes(query)||String(c.id)===query)
+      .sort((a,b)=>Number(bond.cards.includes(b.id))-Number(bond.cards.includes(a.id))||locale(a.name,b.name));
+    $("ce-pool").innerHTML = `<table><thead><tr><th>持有</th><th>礼装</th><th>COST</th><th>满破</th></tr></thead><tbody>${list.map((c)=>{
+      const mlb = !bond.unmlb.includes(c.id);
+      const effects = c.effects[Number(mlb)].map((e)=>`${e.rate ? `+${e.rate/10}%` : `+${e.flat} 点`}
+        ${e.groups.map((g)=>g.map(trait).join(" ＋ ")).join(" 或 ")}${e.event ? ` · 活动 ${e.event}` : ""}`).join(" / ");
+      return `<tr><td><input type="checkbox" data-owned-ce="${c.id}" aria-label="持有${esc(c.name)}"${bond.cards.includes(c.id)?" checked":""}></td>
+        <td><div class="icon-label">${icon(c,"ce")}<div>${esc(c.name)}<br><span class="small">${esc(effects)}</span></div></div></td><td>${c.cost}</td>
+        <td><input type="checkbox" data-mlb-ce="${c.id}" aria-label="${esc(c.name)}满破"${mlb?" checked":""}></td></tr>`;
+    }).join("")}</tbody></table>`;
+  }
+
+  function stale() {
+    save();
+    if (!$("stale-bond")) $("bond-output").insertAdjacentHTML("afterbegin",'<p class="hint warning" id="stale-bond">配置已修改。点击「计算羁绊」更新结果。</p>');
+    if ($("raid-comparison")?.children.length) $("raid-comparison").innerHTML = hint("配置已修改。重新点击「对照同柱六档」更新对照。");
+  }
+
+  function addServant(id) {
+    if (bond.rows.some((r)=>r.id===id)) return false;
+    bond.rows.push({id});
+    renderRoster();
+    renderBondSettings();
+    stale();
+    return true;
+  }
+
+  function bondInputs() {
+    return E.resolveBondInputs(R,bond);
+  }
+
+  function compareRaid() {
+    const current = quests.get(bond.quest), output = $("raid-comparison");
+    if (!current?.raid || !output) return;
+    const pillar = Math.floor((current.id-4000801)/6);
+    const stages = R.quests.filter((q)=>q.raid&&Math.floor((q.id-4000801)/6)===pillar).sort((a,b)=>b.id-a.id);
+    output.innerHTML=`<div class="scroll-table"><table><thead><tr><th>档位</th><th>基础羁绊</th><th>每局秒数</th><th>局数</th><th>目标有效羁绊</th><th>每分钟</th></tr></thead><tbody>${stages.map((q)=>
+      `<tr><td>${esc(q.name.slice(-1))}</td><td>${fmt(q.bond)}</td><td><input type="number" min="1" max="86400" value="${bond.pace[q.id]||bond.seconds}" data-raid-pace="${q.id}" aria-label="${esc(q.name)}每局秒数"></td><td colspan="3" data-raid-result="${q.id}">计算中…</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">各档分别使用同一套 AP、茶壶和时间预算。修改单局耗时可比较不同难度的周回效率。</p>`;
+    const {rows,cards,support}=bondInputs();
+    setTimeout(()=>{
+      if (!output.isConnected) return;
+      for (const q of stages) {
+        const cell=output.querySelector(`[data-raid-result="${q.id}"]`);
+        try {
+          const out=E.optimizeBond(rows,cards,support,{...bond,base:q.bond,ap:q.ap,event:q.event,
+            seconds:bond.pace[q.id]||bond.seconds,searchLimit:500});
+          cell.outerHTML=`<td>${fmt(out.budget.runs)}</td><td>${fmt(out.score)}${out.complete?"":" *"}</td>
+            <td>${fmt(Math.round(out.score*60/out.budget.seconds))}</td>`;
+        } catch (err) { cell.textContent=err.message; }
+      }
+      if (output.textContent.includes(" *")) output.insertAdjacentHTML("beforeend",hint("* 达到搜索上限，显示已找到的最佳方案。"));
+    },20);
+  }
+
+  function solveBond() {
+    const out = $("bond-output"), button = $("solve-bond");
+    button.disabled = true;
+    out.innerHTML = hint("正在搜索队伍和礼装…");
+    const snapshot = bond;
+    setTimeout(() => {
+      if (snapshot !== bond) return;
+      try {
+        const {rows,cards,support}=bondInputs();
+        const r = E.optimizeBond(rows,cards,support,{...bond,searchLimit:500});
+        const target = servants.get(bond.goal);
+        let html = `<div class="summary-box"><div class="small">${target?esc(target.name):"全队"}有效羁绊</div><div class="big">${fmt(r.score)}</div>
+          <div class="small">${fmt(r.budget.runs)} 局 · 茶壶 ${fmt(r.budget.tea)} 个 · ${fmt(r.budget.ap)} AP · 约 ${(r.budget.seconds/60).toFixed(1)} 分钟</div></div>
+          <div class="metrics"><div><strong>${r.cost} / ${bond.cost}</strong><span class="small">COST</span></div>
+          <div><strong>${r.budget.ap?(r.useful/r.budget.ap).toFixed(1):"—"}</strong><span class="small">全队羁绊 / AP</span></div>
+          <div><strong>${(r.useful*60/r.budget.seconds).toFixed(1)}</strong><span class="small">全队羁绊 / 分钟</span></div></div>`;
+        if (target) html += hint(`全队合计 ${fmt(r.useful)} 点`);
+        for (const front of [true,false]) {
+          const members = r.members.filter((m)=>m.front===front);
+          const friend = bond.support === (front?"front":"back");
+          if (!members.length&&!friend) continue;
+          html += `<h3 class="section-label">${front?"前排":"后排"}</h3>`;
+          for (const m of members) {
+            const gear = [m.ce,m.grandCe].filter(Boolean).map((card)=>`<span class="icon-label">${icon(card,"ce",true)}${card===m.grandCe?"冠位 · ":""}${esc(card.name)}</span>`).join("");
+            html += `<div class="team-line"><div class="icon-label">${icon(m.row.servant,"servant")}<div><strong>${esc(m.row.servant.name)}</strong>
+              <div class="small">${fmt(m.perRun)} / 局${m.row.maxBond?"，绊 15 已满":""}</div></div></div><span class="points">+${fmt(m.useful)}</span>
+              <div class="team-gear small">${gear||"空礼装位"}</div></div>`;
+          }
+          if (friend) {
+            const s=findServant(bond.supportName);
+            const gear=support.cards.filter(Boolean).map((c)=>`<span class="icon-label">${icon(c,"ce",true)}${esc(c.name)}</span>`).join("");
+            html += `<div class="team-line"><div class="icon-label">${s?icon(s,"servant"):""}<strong>${esc(bond.supportName||"助战")}</strong></div><div class="team-gear small">${gear||"空礼装位"}</div></div>`;
+          }
+        }
+        html += r.complete ? hint("已遍历当前约束下的有效礼装组合与站位。整个计划使用同一队伍。")
+          : '<p class="hint warning">礼装组合达到搜索上限。显示已找到的最佳队伍。缩小礼装池可验证全局最优。</p>';
+        if (bond.demo) html += '<p class="hint warning">此结果使用演示配置。</p>';
+        out.innerHTML = html;
+      } catch (error) { out.innerHTML = fail(error.message); }
+      finally { button.disabled = false; }
+    },20);
+  }
+
+  for (const id of ["bond-settings","damage-form"]) $(id).addEventListener("submit",(e)=>e.preventDefault());
+  $("region").addEventListener("change",()=>{
+    save();
+    region = $("region").value;
+    bindRegion();
+    save();
+  });
+  window.addEventListener("hashchange",showTab);
+  $("bond").addEventListener("input",(e)=>{
+    const t=e.target;
+    if (t.id==="ce-search") renderCePool();
+    if (t.id==="supportName") { bond.supportName=t.value; stale(); }
+    if (t.type!=="number" || !(t.id in bond)) return;
+    const value = num(t.value,bond[t.id],Number(t.min),Number(t.max));
+    bond[t.id]=["aura","rate","rateCap"].includes(t.id)?Math.round(value*10):t.id==="teaMultiplier"?value:Math.trunc(value);
+    stale();
+  });
+  $("bond").addEventListener("change",(e)=>{
+    const t=e.target;
+    if (t.id==="bond-quest") {
+      bond.quest=Number(t.value);
+      const q=quests.get(bond.quest);
+      if (q) Object.assign(bond,{base:q.bond,ap:q.ap,event:q.event,grand:q.grand});
+      renderBondSettings();
+      renderGear();
+    } else if (t.dataset.raidPace) {
+      bond.pace[t.dataset.raidPace]=Math.trunc(num(t.value,bond.seconds,1,86400));
+      save();
+      compareRaid();
+      return;
+    } else if (t.dataset.rowField) {
+      const r=bond.rows.find((row)=>row.id===Number(t.closest("tr").dataset.row)), k=t.dataset.rowField;
+      r[k]=t.type==="checkbox"?t.checked:k==="position"?t.value:k==="room"?(t.value===""?null:Math.trunc(num(t.value,0,0))):Math.round(num(t.value,0,0)*10);
+      if (k==="position") renderRoster();
+    } else if (t.dataset.lockedCe || t.dataset.combatCost) {
+      const r=bond.rows.find((row)=>row.id===Number(t.dataset.lockedCe||t.dataset.combatCost));
+      if (t.dataset.combatCost) r.combatCost=Math.trunc(num(t.value,12,0,30));
+      else {
+        r.lockedCe=Number(t.value);
+        renderRoster();
+        $("roster-editor").querySelector("details").open=true;
+      }
+    } else if (t.dataset.ownedCe || t.dataset.mlbCe) {
+      const key=t.dataset.ownedCe?"cards":"unmlb", id=Number(t.dataset.ownedCe||t.dataset.mlbCe);
+      bond[key]=bond[key].filter((v)=>v!==id);
+      if (t.dataset.ownedCe?t.checked:!t.checked) bond[key].push(id);
+      $("ce-summary").textContent=`编辑自有羁绊礼装池（${bond.cards.length} 张）`;
+      if (t.dataset.mlbCe) renderCePool();
+    } else if (["goal","supportPrimary","supportSecondary"].includes(t.id)) {
+      bond[t.id]=Number(t.value);
+    } else if (["support","frontBonus","grand","supportGrand","supportMlb","supportMlb2"].includes(t.id)) {
+      bond[t.id]=t.type==="checkbox"?t.checked:t.value;
+      if (["grand","supportGrand"].includes(t.id)) renderGear();
+    } else return;
+    stale();
+  });
+  $("bond").addEventListener("click",(e)=>{
+    const t=e.target.closest("button");
+    if (!t) return;
+    if (t.id==="compare-raid") compareRaid();
+    if (t.id==="roster-add") {
+      const s=findServant($("roster-lookup").value);
+      if (!s||!addServant(s.id)) $("roster-message").textContent=s?"该从者已在从者池。":"请选择列表中的从者，或输入图鉴编号。";
+    }
+    if (t.id==="roster-empty"||t.dataset.remove) {
+      bond.rows=t.id==="roster-empty"?[]:bond.rows.filter((r)=>r.id!==Number(t.dataset.remove));
+      if (!bond.rows.some((r)=>r.id===bond.goal)) bond.goal=0;
+      if (t.id==="roster-empty") bond.demo=false;
+      renderRoster();
+      renderBondSettings();
+      stale();
+    }
+    if (t.id==="ce-empty") {
+      bond.cards=[];
+      renderGear();
+      $("gear-editor").querySelector("details").open=true;
+      stale();
+    }
+  });
+  $("bond").addEventListener("keydown",(e)=>{
+    if (e.key==="Enter"&&e.target.id==="roster-lookup") { e.preventDefault(); $("roster-add").click(); }
+  });
+  $("bond-reset").addEventListener("click",()=>{ bond=defaultBond();save();renderBond(); });
+  $("export-agent").addEventListener("click",()=>{
+    const exportData = {version:1, region, ...bond};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=`fgo-bond-${region.toLowerCase()}.json`;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+  });
+  $("solve-bond").addEventListener("click",solveBond);
+  $("bond-to-damage").addEventListener("click",()=>{
+    damage.quest=bond.quest;
+    damage.wave=0;
+    const attacker=bond.rows.find((r)=>r.position==="front");
+    if (attacker) chooseAttacker(attacker.id);
+    renderDamage();
+  });
+
+  function renderSearch() {
+    $("search-filters").innerHTML=`<div class="fields">
+      ${field("从者名或图鉴编号",`<input id="term" value="${esc(filters.term)}" placeholder="输入名称">`)}
+      ${field("职阶",select("job",[["","全部"],...jobs()],filters.job))}
+      ${field("星级",select("rarity",[["","全部"],...[0,1,2,3,4,5].map((v)=>[v,`${v} 星`])],filters.rarity))}
+      ${field("副属性",select("attribute",[["","全部"],...Object.entries(E.attributes)],filters.attribute))}
+    </div>`;
+    renderGroups();
+    renderSearchResults();
+  }
+
+  const npModes = {aoe:"全体攻击",single:"单体攻击",support:"辅助"};
+  const npCards = {1:"蓝卡 Arts",2:"红卡 Buster",3:"绿卡 Quick"};
+  const logicChoices = [["and","且 · 全部满足"],["or","或 · 任一满足"]];
+  const traitRule = (value) => ({kind:"trait",value});
+  const ruleKey = ({kind,value}) => `${kind}:${value}`;
+  const readRule = (key) => {
+    const [kind,raw] = key.split(":");
+    const value = ["trait","ce","rarity","npCard"].includes(kind) ? Number(raw) : raw;
+    return {kind,value};
+  };
+  const groups = () => filters.expression.rules;
+
+  function ruleLabel({kind,value}) {
+    switch (kind) {
+      case "trait": return trait(value);
+      case "ce": return ces.get(value)?.name || `礼装 No.${value}`;
+      case "class": return `${job(value)}阶`;
+      case "attribute": return `${E.attributes[value]}属性`;
+      case "rarity": return `${value} 星`;
+      case "npMode": return `${npModes[value]}宝具`;
+      case "npCard": return `${npCards[value]}宝具`;
+      default: return String(value);
+    }
+  }
+
+  function conditionCatalog() {
+    const tags = [...new Set(R.servants.flatMap((s)=>s.traits))].filter((id)=>C.traitNames[id]||[203,304,301,2780,2858].includes(id))
+      .sort((a,b)=>locale(trait(a),trait(b)));
+    const featured = [...new Set(R.ces.flatMap((c)=>c.effects.flat().flatMap((effect)=>effect.groups.flat())))].filter((id)=>id>0&&tags.includes(id));
+    const alignment = (id)=>id>=300&&id<330 || id>=200&&id<=204 || id>=1&&id<=3;
+    const basics = (id)=>[1000,2001,2780,2858].includes(id) || (id>=100&&id<180)
+      || /^(?:职阶|副属性|性别|稀有度|属性)[:：]/.test(trait(id));
+    const pairs = (kind, values) => values.map((value)=>{
+      const rule={kind,value};
+      return [ruleKey(rule),ruleLabel(rule)];
+    });
+    return [
+      ["羁绊礼装 · 按受益对象",R.ces.filter((c)=>c.effects.flat().some((e)=>e.groups.length))
+        .sort((a,b)=>locale(a.name,b.name)).map((c)=>[`ce:${c.id}`,`${c.name} — ${ceCondition(c)}`])],
+      ["常用羁绊加成特性",pairs("trait",featured.sort((a,b)=>locale(trait(a),trait(b))))],
+      ["职阶、星级、天地人星兽",[
+        ...pairs("class",jobs().map(([key])=>key)), ...pairs("rarity",[0,1,2,3,4,5]),
+        ...pairs("attribute",Object.keys(E.attributes)),
+      ]],
+      ["宝具类型与卡色",[...pairs("npMode",Object.keys(npModes)),...pairs("npCard",[1,2,3])]],
+      ["阵营与性别",pairs("trait",tags.filter(alignment))],
+      ["通用特性",pairs("trait",tags.filter((id)=>!alignment(id)&&basics(id)))],
+      ["其他特性",pairs("trait",tags.filter((id)=>!alignment(id)&&!basics(id)&&!featured.includes(id)))],
+    ];
+  }
+
+  function ceCondition(card) {
+    const group = card.effects[1].find((e)=>e.groups.length) || card.effects[0].find((e)=>e.groups.length);
+    if (!group) return "不限特性";
+    return `${group.rate ? `+${group.rate/10}%` : `+${group.flat} 点`} ${group.groups.map((items)=>
+      items.map((id)=>id<0?`非${trait(-id)}`:trait(id)).join("且")).join(" 或 ")}${group.event ? "（活动限定）" : ""}`;
+  }
+
+  function conditionOptions(query="") {
+    const words=E.fold(query).split(/\s+/).filter(Boolean);
+    return opt("","从分类中选择条件","")+conditionCatalog().map(([label,options])=>{
+      const items=options.filter(([id,name])=>words.every((word)=>E.fold(`${id} ${name} ${label}`).includes(word)));
+      return items.length?`<optgroup label="${esc(label)}">${items.map(([id,name])=>opt(id,name)).join("")}</optgroup>`:"";
+    }).join("");
+  }
+
+  function renderGroups() {
+    const options=conditionOptions();
+    $("trait-groups").innerHTML=`<div class="search-logic">${field("组间关系",select("group-operator",logicChoices,filters.expression.op))}
+      <p id="search-expression" class="small" aria-live="polite"></p></div>
+      ${groups().map((group,i)=>`<div class="trait-group"><div class="trait-group-head">
+        <div class="group-operator">${field(`条件组 ${i+1} · 组内关系`,select(`operator-${i}`,logicChoices,group.op))}</div>
+        <button type="button" data-remove-group="${i}" class="text-button">移除组</button></div>
+        <div class="condition-chips">${group.rules.map((rule,k)=>`${k?`<span class="or">${group.op==="or"?"或":"且"}</span>`:""}
+          <button class="chip" data-remove-rule="${i},${k}" type="button" title="移除此条件">${esc(ruleLabel(rule))} ×</button>`).join("")}</div>
+        <div class="condition-picker">
+          <input data-condition-query="${i}" placeholder="搜索礼装、特性或编号" aria-label="筛选条件组 ${i+1} 的选项">
+          <select data-condition-pick="${i}" aria-label="选择条件组 ${i+1} 的条件">${options}</select>
+          <button type="button" data-add-rule="${i}">加入本组</button>
+        </div><p data-condition-preview="${i}" class="small"></p></div>`).join("")}`;
+  }
+
+  function searchExpression() {
+    return {op:filters.expression.op,rules:groups().filter((group)=>group.rules.length)};
+  }
+
+  function describeExpression(expression) {
+    const caption = (op)=>op==="or"?" 或 ":" 且 ";
+    return expression.rules.map((group)=>{
+      const terms=group.rules.map(ruleLabel).join(caption(group.op));
+      return group.rules.length>1?`(${terms})`:terms;
+    }).join(caption(expression.op));
+  }
+
+  function renderSearchResults() {
+    const expression=searchExpression();
+    const summary=$("search-expression");
+    if (summary) summary.textContent=describeExpression(expression)||"尚未加入组合条件。";
+    const found=E.filterServants(R.servants,{...filters,expression},ces);
+    const count=40, last=Math.max(1,Math.ceil(found.length/count));
+    page=Math.min(page,last);
+    $("result-count").textContent=`${found.length} 骑`;
+    const relevant=[...new Map(expression.rules.flatMap((g)=>g.rules).map((rule)=>[ruleKey(rule),rule])).values()];
+    if (!found.length) { $("search-results").innerHTML=hint("没有从者符合当前条件。");return; }
+    $("search-results").innerHTML=`<div class="scroll-table"><table class="search-table"><thead><tr><th>从者</th><th>职阶</th><th>星级</th><th>命中条件</th><th>操作</th></tr></thead>
+      <tbody>${found.slice((page-1)*count,page*count).map((s)=>`<tr><td><div class="icon-label">${icon(s,"servant")}<div><strong>${esc(s.name)}</strong><div class="small">No.${s.id}</div></div></div></td>
+        <td>${esc(job(s.class))}</td><td>${s.rarity} 星</td><td>${relevant.filter((rule)=>E.conditionMatches(s,rule,ces)).map((rule)=>`<span class="chip">${esc(ruleLabel(rule))}</span>`).join("")||esc(E.attributes[s.attribute]||"—")}</td>
+        <td><button data-add-roster="${s.id}" class="text-button" type="button">${bond.rows.some((r)=>r.id===s.id)?"已在从者池":"加入编队池"}</button>
+        <button data-to-damage="${s.id}" class="text-button" type="button">算伤害</button>
+        ${link(`https://apps.atlasacademy.io/db/${region}/servant/${s.id}`,"图鉴")}</td></tr>`).join("")}</tbody></table></div>
+      ${last>1?`<div class="actions"><button data-page="${page-1}" ${page===1?"disabled":""}>上一页</button><span class="small">${page} / ${last}</span>
+        <button data-page="${page+1}" ${page===last?"disabled":""}>下一页</button></div>`:""}`;
+  }
+
+  function addRule(i) {
+    const picker=document.querySelector(`[data-condition-pick="${i}"]`);
+    if (!picker.value || groups()[i].rules.some((rule)=>ruleKey(rule)===picker.value)) return;
+    groups()[i].rules.push(readRule(picker.value));
+    page=1;
+    renderGroups();
+    renderSearchResults();
+    document.querySelector(`[data-condition-query="${i}"]`).focus();
+  }
+
+  $("search-example").addEventListener("click",()=>{
+    filters=defaultFilters();
+    filters.expression.rules=[{op:"and",rules:[301,2858,2780].map(traitRule)},{op:"or",rules:[203,304].map(traitRule)}];
+    page=1;renderSearch();
+  });
+  $("clear-filters").addEventListener("click",()=>{
+    filters=defaultFilters();page=1;renderSearch();
+  });
+  $("add-group").addEventListener("click",()=>{
+    groups().push({op:"or",rules:[]});renderGroups();renderSearchResults();
+    document.querySelector(`[data-condition-query="${groups().length-1}"]`).focus();
+  });
+  $("search").addEventListener("input",(e)=>{
+    const t=e.target;
+    if (t.dataset.conditionQuery!==undefined) {
+      const i=t.dataset.conditionQuery;
+      const picker=document.querySelector(`[data-condition-pick="${i}"]`);
+      picker.innerHTML=conditionOptions(t.value);
+      document.querySelector(`[data-condition-preview="${i}"]`).textContent=`${picker.options.length-1} 个可选条目`;
+    }
+    if (!["term","job","rarity","attribute"].includes(t.id)) return;
+    filters[t.id]=t.value;page=1;renderSearchResults();
+  });
+  $("search").addEventListener("change",(e)=>{
+    const t=e.target;
+    if (t.dataset.conditionPick!==undefined) {
+      const row=document.querySelector(`[data-condition-preview="${t.dataset.conditionPick}"]`);
+      if (!t.value) { row.textContent="";return; }
+      const rule=readRule(t.value);
+      const c=rule.kind==="ce"?ces.get(rule.value):null;
+      const count=R.servants.filter((s)=>E.conditionMatches(s,rule,ces)).length;
+      row.innerHTML=`<span class="icon-label">${c?icon(c,"ce",true):""}${esc(c?ceCondition(c):ruleLabel(rule))} · 可匹配 ${count} 骑</span>`;
+      return;
+    }
+    if (t.id==="group-operator") filters.expression.op=t.value;
+    else if (t.id.startsWith("operator-")) groups()[Number(t.id.slice(9))].op=t.value;
+    else return;
+    page=1;renderGroups();renderSearchResults();
+  });
+  $("search").addEventListener("keydown",(e)=>{
+    if (e.key!=="Enter"||e.target.dataset.conditionQuery===undefined) return;
+    e.preventDefault();
+    const i=e.target.dataset.conditionQuery;
+    const picker=document.querySelector(`[data-condition-pick="${i}"]`);
+    if (picker.options.length===2) { picker.selectedIndex=1;addRule(Number(i)); }
+    else picker.focus();
+  });
+  $("search").addEventListener("click",(e)=>{
+    const t=e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.addRule!==undefined) addRule(Number(t.dataset.addRule));
+    if (t.dataset.removeGroup!==undefined||t.dataset.removeRule) {
+      if (t.dataset.removeGroup!==undefined) groups().splice(Number(t.dataset.removeGroup),1);
+      else { const [group,index]=t.dataset.removeRule.split(",").map(Number);groups()[group].rules.splice(index,1); }
+      page=1;renderGroups();renderSearchResults();
+    }
+    if (t.dataset.page) { page=Number(t.dataset.page);renderSearchResults(); }
+    if (t.dataset.addRoster) { addServant(Number(t.dataset.addRoster));renderSearchResults(); }
+    if (t.dataset.toDamage) {
+      chooseAttacker(Number(t.dataset.toDamage));renderDamage();location.hash="damage";
+    }
+  });
+
+  function chooseAttacker(id) {
+    if (!servants.has(id)) return;
+    damage.attacker=id;
+    damage.atk=servants.get(id).atk;
+    damage.npIndex="";
+    damage.target=0;
+  }
+
+  function questData() {
+    const q=damage.quest===-1?damage.searched:quests.get(damage.quest);
+    if (!q) return {q:null,waves:[{wave:1,enemies:damage.manual}],region};
+    if (q.waves.length) return {q,waves:q.waves,region:q.enemyRegion||region};
+    if (region==="CN") {
+      const jp=C.regions.JP.quests.find((j)=>j.id===q.id&&j.phase===q.phase&&j.waves.length);
+      if (jp) return {q,waves:jp.waves,region:"JP"};
+    }
+    return {q,waves:[{wave:1,enemies:damage.manual}],region};
+  }
+
+  function waveEnemies() {
+    const data=questData();
+    return data.waves.filter((w)=>!damage.wave||w.wave===damage.wave).flatMap((w)=>w.enemies.map((enemy,index)=>{
+      const key=[damage.quest,w.wave,index].join(",");
+      return {...enemy,...damage.edited[key],key,wave:w.wave,index};
+    }));
+  }
+
+  function renderDamageQuests() {
+    const d=damage, selected=questData();
+    const enemyRows=waveEnemies();
+    const jobKeys=[...new Set(["unknown",...Object.keys(E.classes),...enemyRows.map((e)=>e.class)])];
+    const enemyFields=(e,key)=>{
+      const edit=(name,inner)=>field(name,inner.replace("data-enemy-field",`data-enemy-key="${key}" data-enemy-field`));
+      return `<div class="fields">
+        ${edit("名称",`<input data-enemy-field="name" value="${esc(e.name)}">`)}
+        ${edit("HP",`<input data-enemy-field="hp" type="number" min="1" value="${e.hp}">`)}
+        ${edit("职阶",`<select data-enemy-field="class">${jobKeys.map((k)=>opt(k,job(k),e.class)).join("")}</select>`)}
+        ${edit("副属性",`<select data-enemy-field="attribute">${[["unknown","无相性"],...Object.entries(E.attributes)].map(([k,v])=>opt(k,v,e.attribute)).join("")}</select>`)}
+        ${edit("额外特性 ID",`<input data-enemy-field="traits" value="${esc(e.traits?.join(",")||"")}" placeholder="逗号分隔">`)}
+      </div>`;
+    };
+    $("damage-quests").innerHTML=`
+      ${field("关卡阶段",questSelect("damage-quest",d.quest))}
+      ${selected.q ? `<p class="hint ${selected.region!==region?"warning":""}">${esc(selected.q.name)} ·
+        ${selected.region!==region?"国服缺敌方资料，当前引用日服同 ID、同进度的参考数据。":`敌方数据来自 ${region}。`}
+        ${link(atlas(selected.region,selected.q),"查看敌方资料")}</p>` : ""}
+      ${selected.waves.length>1?field("波次",select("wave",[[0,"全部波次"],...selected.waves.map((w)=>[w.wave,`第 ${w.wave} 波`])],d.wave)):""}
+      <details ${enemyRows.length?"":"open"}><summary>导入其他关卡或编辑敌人</summary>
+        <div class="inline-form"><input id="quest-import" placeholder="关卡 ID 或 Atlas 关卡链接" aria-label="Atlas 关卡 ID">
+          <input id="quest-phase" type="number" min="1" value="1" aria-label="关卡进度" style="max-width:64px">
+          <button type="button" id="import-quest">读取 Atlas</button></div>
+        ${d.error?fail(d.error):""}
+        ${enemyRows.map((e)=>`<div class="enemy"><h3>第 ${e.wave} 波 · 敌人 ${e.index+1}</h3>${enemyFields(e,e.key)}</div>`).join("")}
+        ${selected.waves.some((w)=>w.enemies.length)&&d.quest!==0?
+          '<button type="button" class="text-button" id="copy-manual">复制为自定义敌阵</button>':
+          '<button type="button" id="add-enemy">＋ 添加自定义敌人</button>'}
+        ${d.quest===0&&d.manual.length?'<button type="button" class="text-button" id="clear-enemy">清空自定义敌阵</button>':""}
+      </details>`;
+  }
+
+  function selectedNP() {
+    const d=damage, list=servants.get(d.attacker).nps;
+    return d.npIndex==="manual"?null:list.find((n)=>String(n.id)===String(d.npIndex))||list[0]||null;
+  }
+
+  function renderDamageForm() {
+    const d=damage, s=servants.get(d.attacker), np=selectedNP();
+    const nps=[...s.nps.map((n)=>[n.id,`${n.name} · ${n.scope?"全体":"单体"} · ${n.rank>1?"强化版":"基础版"} (${n.id})`]),["manual","自填倍率与卡色"]];
+    const baseBuffs=[["攻击力提升 %","atkBuff"],["指令卡性能 %","cardBuff"],["宝具威力 %","npBuff"],
+      ["特攻状态／威力 %","powerBuff"],["活动威力 %","eventBuff"],["宝具自带特攻倍率 %（0 自动）","special"]];
+    const advanced=[["敌方防御 %","defense"],["敌方卡色耐性 %","cardResist"],["敌方特殊耐性 %","specialDefense"],
+      ["独立伤害提升 %","damageSpecial"],["覆盖职阶倍率（0 自动）","classOverride"],["固定伤害增加","flat"],["固定减伤","cut"]];
+    const wave=waveEnemies();
+    $("damage-form").innerHTML=`
+      <div class="inline-form"><input id="attacker-lookup" list="attacker-list" value="${esc(s.name)}" aria-label="打手从者">
+        <button type="button" id="choose-attacker">选用从者</button></div>
+      ${servantList("attacker-list")}<p id="attacker-message" class="hint"></p>
+      <div class="fields two">
+        ${field("宝具版本",select("npIndex",nps,np?.id||"manual"))}
+        ${field("宝具等级",select("level",[1,2,3,4,5].map((i)=>[i,`宝具 Lv.${i}`]),d.level))}
+        ${field("Overcharge",select("oc",[1,2,3,4,5].map((i)=>[i,`${i*100}%`]),d.oc))}
+        ${field("从者 ATK（可改为实际等级）",input("atk",d.atk))}
+        ${field("芙芙与礼装额外 ATK",input("extraAtk",d.extraAtk))}
+        ${!np?field("卡色",select("card",[[1,"Arts"],[2,"Buster"],[3,"Quick"]],d.card)):""}
+        ${!np?field("自填宝具倍率 %",input("multiplier",d.multiplier)):""}
+        ${wave.length>1&&(!np||!np.scope)?field("单体目标",select("target",[[0,"逐个敌人分别试算"],...wave.map((e)=>[e.key,`第 ${e.wave} 波 · ${e.name}`])],d.target)):""}
+      </div><div class="fields">${baseBuffs.map(([l,k])=>field(l,input(k,d[k],k==="special"?0:-100,10000,.1))).join("")}</div>
+      <details><summary>敌方减伤、固定伤害与职阶修正</summary>
+        <div class="fields">${advanced.map(([l,k])=>field(l,input(k,d[k],k==="classOverride"||k==="flat"||k==="cut"?0:-100,1000000,.01))).join("")}</div></details>
+      <p class="hint">把实际生效的技能、被动、活动 Buff 和敌方减伤填入对应区间。宝具等级与强化状态按账号手动选择。</p>`;
+  }
+
+  function renderDamage() {
+    renderDamageQuests();
+    renderDamageForm();
+    calcDamage();
+  }
+
+  function calcDamage() {
+    const el=$("damage-output");
+    const d=damage, np=selectedNP(), s=servants.get(d.attacker);
+    let list=waveEnemies();
+    if (d.target&&(!np||!np.scope)) list=list.filter((e)=>e.key===d.target);
+    if (!list.length) {
+      el.innerHTML=hint("没有敌方资料。请换用预置阶段、从 Atlas 导入，或添加自定义敌人。");
+      return;
+    }
+    const atk=d.atk+d.extraAtk;
+    const multi=np?np.levels[d.level-1]:d.multiplier;
+    const options={...d,atk,np,card:np?.card||d.card,multiplier:multi};
+    const supported=["damageNp","damageNpPierce","damageNpIndividual","damageNpRare","damageNpStateIndividualFix","damageNpAndOrCheckIndividuality"];
+    const complex=np&&(!supported.includes(np.type)||np.multi);
+    let html=`<div class="summary-box icon-label">${icon(s,"servant")}<div><div class="small">宝具 Lv.${d.level} · 倍率 ${fmt(multi)}%</div>
+      <h3>${esc(s.name)} · ${esc(np?.name||"自定义宝具")}</h3>
+      <div class="small">总 ATK ${fmt(atk)} · ${np?.scope?"全体":"逐个目标试算"}</div></div></div>`;
+    if (complex) html+='<p class="hint warning">此宝具有复合伤害或特殊倍率。本页按主要伤害段估算，可手动覆盖特攻倍率。请到 Laplace 核对。</p>';
+    el.innerHTML=html+list.map((enemy)=>{
+      const o=E.npDamage(C,s,enemy,options);
+      const percent=Number(o.chance.toFixed(1));
+      return `<section class="enemy"><h3>第 ${enemy.wave} 波 · ${esc(enemy.name)}</h3><div class="small">HP ${fmt(enemy.hp)} · ${esc(job(enemy.class))} · ${esc(E.attributes[enemy.attribute]||"无相性")}</div>
+        <div class="metrics">
+          <div><strong>${fmt(o.min)}</strong><span class="small">最低</span></div>
+          <div><strong>${fmt(o.mid)}</strong><span class="small">标准</span></div>
+          <div><strong>${fmt(o.max)}</strong><span class="small">最高</span></div></div>
+        <div class="healthbar" aria-hidden="true"><span style="width:${percent}%"></span></div>
+        <div class="small">${percent===100?"最低乱数可击杀":percent===0?"最高乱数也未击杀":`击杀率 ${percent}%`} · 职阶 ×${o.classRate} · 副属性 ×${o.attribute} · 宝具特攻 ×${o.special}</div>
+      </section>`;
+    }).join("")+hint("击杀率按 0.900–1.099 的 200 档乱数估算。破条、特殊护盾和敌方脚本需在战斗模拟器中核对。");
+  }
+
+  async function importQuest() {
+    const raw=$("quest-import").value.trim();
+    const path=raw.match(/\/quest\/(\d+)(?:\/(\d+))?/);
+    const id=path?Number(path[1]):Math.trunc(num(raw,0,0));
+    const phase=path?.[2]?Number(path[2]):Math.trunc(num($("quest-phase").value,1,1,100));
+    const activeDamage=damage, r=region;
+    if (!id) { damage.error="请输入关卡 ID 或含有 /quest/ID 的 Atlas 链接。";renderDamageQuests();return; }
+    const button=$("import-quest");
+    button.disabled=true;
+    button.textContent="正在读取…";
+    const parse=(x)=>x.stages.filter((s)=>s.enemies.length).map((s)=>({wave:s.wave,enemies:s.enemies.map((e)=>({
+      name:e.svt.name||e.name,hp:e.hp,class:e.svt.className,attribute:e.svt.attribute,rarity:e.svt.rarity,
+      traits:e.traits.map((tag)=>tag.id),
+    }))}));
+    async function request(source) {
+      const response=await fetch(`https://api.atlasacademy.io/nice/${source}/quest/${id}/${phase}`,{signal:AbortSignal.timeout(12000)});
+      if (!response.ok) throw new Error(`Atlas HTTP ${response.status}`);
+      return response.json();
+    }
+    try {
+      const known=quests.get(id);
+      if (known?.phase===phase) {
+        damage.quest=id;
+      } else {
+        let q=await request(r), waves=parse(q), enemyRegion=r;
+        if (!waves.length&&r==="CN") {
+          try { waves=parse(await request("JP"));if (waves.length) enemyRegion="JP"; } catch {}
+        }
+        if (damage!==activeDamage) return;
+        damage.quest=-1;
+        damage.searched={id,phase,name:q.name,waves,enemyRegion};
+      }
+      damage.wave=0;damage.target=0;damage.error="";
+    } catch (err) {
+      if (damage!==activeDamage) return;
+      damage.error=`读取失败（${err.message}）。确认关卡与进度，或手动添加敌人。`;
+    }
+    if (damage!==activeDamage) return;
+    renderDamage();
+    $("damage-quests").querySelector("details").open=true;
+  }
+
+  $("damage").addEventListener("click",(e)=>{
+    const t=e.target.closest("button");
+    if (!t) return;
+    if (t.id==="choose-attacker") {
+      const s=findServant($("attacker-lookup").value);
+      if (!s) { $("attacker-message").textContent="请选择一个从者，或输入图鉴编号。";return; }
+      chooseAttacker(s.id);renderDamageForm();calcDamage();
+    }
+    if (t.id==="import-quest") importQuest();
+    if (["add-enemy","clear-enemy","copy-manual"].includes(t.id)) {
+      if (t.id==="copy-manual") damage.manual=waveEnemies().map((enemy)=>({...enemy}));
+      if (t.id==="add-enemy") damage.manual.push({name:`自定义敌人 ${damage.manual.length+1}`,hp:100000,class:"unknown",attribute:"unknown",traits:[]});
+      if (t.id==="clear-enemy") damage.manual=[];
+      damage.quest=0;damage.wave=0;damage.target=0;
+      for (const key of Object.keys(damage.edited)) if (key.startsWith("0,")) delete damage.edited[key];
+      renderDamage();
+      $("damage-quests").querySelector("details").open=true;
+    }
+  });
+  $("damage").addEventListener("input",(e)=>{
+    const t=e.target;
+    if (t.dataset.enemyField) {
+      const key=t.dataset.enemyKey, name=t.dataset.enemyField;
+      damage.edited[key]||={};
+      damage.edited[key][name]=name==="traits"?t.value.split(/[,，\s]+/).filter(Boolean).map(Number).filter(Number.isInteger)
+        :name==="hp"?Math.trunc(num(t.value,1,1)):t.value;
+      if (damage.quest===0) Object.assign(damage.manual[Number(key.split(",").at(-1))],damage.edited[key]);
+      calcDamage();return;
+    }
+    if (t.type==="number"&&Object.hasOwn(damage,t.id)) damage[t.id]=num(t.value,0,Number(t.min),Number(t.max));
+  });
+  $("damage").addEventListener("change",(e)=>{
+    const t=e.target;
+    if (t.id==="damage-quest") { damage.quest=Number(t.value);damage.wave=0;damage.target=0;renderDamage();return; }
+    if (t.id==="wave") { damage.wave=Number(t.value);damage.target=0;renderDamage();return; }
+    if (t.id==="npIndex") { damage.npIndex=t.value;damage.target=0;renderDamageForm(); }
+    if (["level","oc","card","target"].includes(t.id)) damage[t.id]=t.id==="target"?t.value:Number(t.value);
+    calcDamage();
+  });
+  $("damage").addEventListener("keydown",(e)=>{
+    const buttons={ "attacker-lookup":"choose-attacker","quest-import":"import-quest","quest-phase":"import-quest" };
+    if (e.key==="Enter"&&buttons[e.target.id]) { e.preventDefault();$(buttons[e.target.id]).click(); }
+  });
+  $("calc-damage").addEventListener("click",calcDamage);
+
+  function renderResources() {
+    const projects=[
+      ["FGO 羁绊规划器","支持 Windows 离线、Android、账户库存、茶壶、梦火、分段换人和冠位礼装。适合规划多队轮换。",
+        [["https://github.com/Gulzar2000/fgo-bond-planner","GitHub"],["https://github.com/Gulzar2000/fgo-bond-planner/releases/latest","下载"]]],
+      ["FGO 羁绊礼装配装","日服数据。适合快速计算已有队伍的羁绊礼装并优化空位。",
+        [["https://github.com/xtshen777/fgo-bond","GitHub"],["https://xtshen777.github.io/fgo-bond/","网页版"]]],
+      ["Chaldea / Laplace","选择真实关卡、从者和礼装，模拟多回合技能、出卡与宝具伤害。也可查看从者和素材。",
+        [["https://github.com/chaldea-center/chaldea","GitHub"],["https://chaldea.center/","网页版"],["https://docs.chaldea.center/zh/laplace/","中文指南"]]],
+      ["Atlas Academy","本地工具使用的分服数据源。在线数据库可核对敌人、从者、礼装、阶段与宝具原始倍率。",
+        [["https://github.com/atlasacademy/fgo-game-data-api","数据 API 源码"],["https://github.com/atlasacademy/apps","数据库源码"],["https://apps.atlasacademy.io/db/","在线数据库"]]],
+      ["Chaldea Data","本地从者检索使用的简中及日文特性映射。",
+        [["https://github.com/chaldea-center/chaldea-data","GitHub"]]],
+      ["FGO 3T Simulator","可保存英文自定义关卡和从者，计算宝具及三回合周回。注意核对服务器与强化状态。",
+        [["https://github.com/gakiloroth/gakiloroth.github.io","GitHub"],["https://gakiloroth.github.io/","网页版"]]],
+      ["FGO Damage Calculator","单宝具伤害对照工具。",
+        [["https://github.com/maketakunai/maketakunai.github.io","GitHub"],["https://maketakunai.github.io/","网页版"]]],
+      ["FGO Servant Tag Search","日文从者标签检索，可查阅其标签组织和查询方式。",
+        [["https://github.com/cpro/fgo-servant-tag-search","GitHub"],["https://fgoservanttagsearch.cpro.jp/","网页版"]]],
+    ];
+    $("project-list").innerHTML=projects.map(([name,description,links])=>`<article class="project"><h2>${esc(name)}</h2><p>${esc(description)}</p>
+      <div>${links.map(([url,label])=>link(url,label)).join("")}</div></article>`).join("");
+  }
+  renderResources();
+  bindRegion();
+  showTab();
+})();
