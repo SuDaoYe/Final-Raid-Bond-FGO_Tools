@@ -12,9 +12,10 @@
   try { saved = JSON.parse(localStorage.getItem(storeKey) || "{}") || {}; } catch {}
   let region = C.regions[saved.region] ? saved.region : "CN";
   let R, servants, ces, quests, bond, damage;
-  const defaultFilters = () => ({term:"", job:"", rarity:"", attribute:"", expression:{op:"and",rules:[{op:"or",rules:[]}]}});
+  const defaultFilters = () => ({term:"", servantId:0, job:"", rarity:"", attribute:"", expression:{op:"and",rules:[{op:"or",rules:[]}]}});
   let filters = defaultFilters();
   let page = 1, nearPage = 1;
+  let nameChoices = [], activeName = -1;
   const nf = new Intl.NumberFormat("zh-CN");
   const fmt = (value) => nf.format(value);
   const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c]);
@@ -82,7 +83,16 @@
   function save() {
     saved.region = region;
     saved[region] = bond;
-    try { localStorage.setItem(storeKey, JSON.stringify(saved)); } catch {}
+    persistState();
+  }
+
+  function persistState() {
+    try {
+      localStorage.setItem(storeKey, JSON.stringify(saved));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function bindRegion() {
@@ -99,6 +109,8 @@
       classOverride:0, flat:0, cut:0, manual:[], edited:{}, searched:null, error:""};
     $("region").value = region;
     $("catalog-meta").textContent = ` · ${region === "CN" ? "国服" : "日服"} · ${R.servants.length} 骑 · 数据 ${C.updated}`;
+    restoreSearch(searchShelf().last);
+    renderSearchMemory();
     renderBond();
     renderSearch();
     renderDamage();
@@ -433,13 +445,127 @@
 
   function renderSearch() {
     $("search-filters").innerHTML=`<div class="fields">
-      ${field("从者名或图鉴编号",`<input id="term" value="${esc(filters.term)}" placeholder="输入名称">`)}
+      <div class="name-combobox" id="name-combobox">
+        ${field("从者名或图鉴编号",`<input id="term" role="combobox" aria-autocomplete="list" aria-expanded="false"
+          aria-controls="name-suggestions" autocomplete="off" value="${esc(filters.term)}" placeholder="如 水提妈、提亚马特、450">`)}
+        <div id="name-suggestions" class="name-suggestions" role="listbox" aria-label="匹配从者" hidden></div>
+      </div>
       ${field("职阶",select("job",[["","全部"],...jobs()],filters.job))}
       ${field("星级",select("rarity",[["","全部"],...[0,1,2,3,4,5].map((v)=>[v,`${v} 星`])],filters.rarity))}
       ${field("副属性",select("attribute",[["","全部"],...Object.entries(E.attributes)],filters.attribute))}
     </div>`;
     renderGroups();
     renderSearchResults();
+  }
+
+  function searchShelf() {
+    saved.searches ||= {};
+    saved.searches[region] ||= {presets:[]};
+    return saved.searches[region];
+  }
+
+  function restoreSearch(snapshot) {
+    filters={...defaultFilters(),...structuredClone(snapshot?.filters||{})};
+    if (filters.servantId&&!servants.has(filters.servantId)) filters.servantId=0;
+    $("near-scope").value=snapshot?.nearScope==="all"?"all":"one";
+    page=nearPage=1;
+  }
+
+  function searchSnapshot() {
+    return {filters:structuredClone(filters),nearScope:$("near-scope").value};
+  }
+
+  function rememberSearch() {
+    const shelf=searchShelf(), state=searchSnapshot();
+    if (JSON.stringify(shelf.last)===JSON.stringify(state)) return;
+    shelf.last=state;
+    persistState();
+  }
+
+  function renderSearchMemory(selected="", message="") {
+    const control=$("saved-search"), presets=searchShelf().presets;
+    control.innerHTML=opt("",presets.length?"选择一个组合":"暂无已保存组合",selected)
+      +presets.map(({name})=>opt(name,name,selected)).join("");
+    control.disabled=!presets.length;
+    $("load-search").disabled=$("remove-search").disabled=!control.value;
+    $("search-memory-status").textContent=message;
+  }
+
+  function storeSearchPreset() {
+    const title=$("search-name");
+    const fallback=[filters.term.trim(),describeExpression(searchExpression()),
+      filters.job&&job(filters.job),filters.rarity&&`${filters.rarity} 星`,E.attributes[filters.attribute]].filter(Boolean).join(" · ");
+    const name=title.value.trim()||(fallback||"全部从者").slice(0,48);
+    const presets=searchShelf().presets;
+    const index=presets.findIndex((item)=>E.fold(item.name)===E.fold(name));
+    if (index>=0) presets.splice(index,1);
+    presets.unshift({name,state:searchSnapshot()});
+    title.value="";
+    const stored=persistState();
+    renderSearchMemory(name,stored?`${index<0?"已保存":"已更新"}「${name}」。`:"已暂存。浏览器限制了本地保存。");
+  }
+
+  $("saved-search").addEventListener("change",()=>{
+    $("load-search").disabled=$("remove-search").disabled=!$("saved-search").value;
+  });
+  $("save-search").addEventListener("click",storeSearchPreset);
+  $("search-name").addEventListener("keydown",(e)=>{
+    if (e.key==="Enter"&&!e.isComposing) {e.preventDefault();storeSearchPreset();}
+  });
+  $("load-search").addEventListener("click",()=>{
+    const name=$("saved-search").value;
+    const preset=searchShelf().presets.find((item)=>item.name===name);
+    if (!preset) return;
+    restoreSearch(preset.state);
+    renderSearch();
+    renderSearchMemory(name,`已应用「${name}」。`);
+  });
+  $("remove-search").addEventListener("click",()=>{
+    const name=$("saved-search").value;
+    const shelf=searchShelf();
+    shelf.presets=shelf.presets.filter((item)=>item.name!==name);
+    persistState();
+    renderSearchMemory("",`已删除「${name}」。`);
+  });
+
+  function closeNameChoices() {
+    $("name-suggestions").hidden=true;
+    $("term").setAttribute("aria-expanded","false");
+    $("term").removeAttribute("aria-activedescendant");
+    activeName=-1;
+  }
+
+  function showNameChoices() {
+    if (!filters.term.trim()||filters.servantId) {closeNameChoices();return;}
+    nameChoices=E.searchServantNames(R.servants,filters.term).slice(0,9);
+    const list=$("name-suggestions");
+    if (!nameChoices.length) {closeNameChoices();return;}
+    activeName=-1;
+    list.innerHTML=nameChoices.map((s,index)=>`<div class="name-option icon-label" id="name-option-${index}"
+      data-name-choice="${index}" role="option" aria-selected="false">${icon(s,"servant",true)}
+      <div><strong>${esc(s.name)}</strong><div class="small">${esc(job(s.class))} · No.${s.id}</div></div></div>`).join("");
+    list.hidden=false;
+    $("term").setAttribute("aria-expanded","true");
+    $("term").removeAttribute("aria-activedescendant");
+  }
+
+  function pickName(index) {
+    const servant=nameChoices[index];
+    if (!servant) return;
+    filters.servantId=servant.id;
+    filters.term=`${job(servant.class)}阶 ${servant.name}`;
+    $("term").value=filters.term;
+    closeNameChoices();
+    page=nearPage=1;
+    renderSearchResults();
+  }
+
+  function updateNameSearch() {
+    filters.term=$("term").value;
+    filters.servantId=0;
+    page=nearPage=1;
+    renderSearchResults();
+    showNameChoices();
   }
 
   const npModes = {aoe:"全体攻击",single:"单体攻击",support:"辅助"};
@@ -589,6 +715,7 @@
   }
 
   function renderSearchResults() {
+    rememberSearch();
     const expression=searchExpression();
     const summary=$("search-expression");
     if (summary) summary.textContent=describeExpression(expression)||"尚未加入组合条件。";
@@ -629,14 +756,26 @@
   });
   $("search").addEventListener("input",(e)=>{
     const t=e.target;
+    if (t.id==="term") {
+      if (!e.isComposing) updateNameSearch();
+      return;
+    }
     if (t.dataset.conditionQuery!==undefined) {
       const i=t.dataset.conditionQuery;
       const picker=document.querySelector(`[data-condition-pick="${i}"]`);
       picker.innerHTML=conditionOptions(t.value);
       document.querySelector(`[data-condition-preview="${i}"]`).textContent=`${picker.options.length-1} 个可选条目`;
     }
-    if (!["term","job","rarity","attribute"].includes(t.id)) return;
+    if (!["job","rarity","attribute"].includes(t.id)) return;
     filters[t.id]=t.value;page=nearPage=1;renderSearchResults();
+  });
+  $("search").addEventListener("compositionend",(e)=>{if(e.target.id==="term") updateNameSearch();});
+  $("search").addEventListener("focusin",(e)=>{if(e.target.id==="term") showNameChoices();});
+  $("search").addEventListener("focusout",(e)=>{
+    if(e.target.id==="term"&&!$("name-combobox").contains(e.relatedTarget)) closeNameChoices();
+  });
+  $("search").addEventListener("pointerdown",(e)=>{
+    if(e.target.closest("[data-name-choice]")) e.preventDefault();
   });
   $("search").addEventListener("change",(e)=>{
     const t=e.target;
@@ -656,6 +795,27 @@
     page=nearPage=1;renderGroups();renderSearchResults();
   });
   $("search").addEventListener("keydown",(e)=>{
+    if (e.target.id==="term"&&!e.isComposing&&e.keyCode!==229) {
+      const list=$("name-suggestions");
+      if (e.key==="Escape"&&!list.hidden) {
+        e.preventDefault();closeNameChoices();
+      } else if (["ArrowDown","ArrowUp"].includes(e.key)) {
+        if (list.hidden) showNameChoices();
+        if (!list.hidden) {
+          e.preventDefault();
+          const step=e.key==="ArrowDown"?1:-1;
+          activeName=activeName<0?(step>0?0:nameChoices.length-1):
+            (activeName+step+nameChoices.length)%nameChoices.length;
+          for (const option of list.children) option.setAttribute("aria-selected",String(Number(option.dataset.nameChoice)===activeName));
+          const option=$(`name-option-${activeName}`);
+          $("term").setAttribute("aria-activedescendant",option.id);
+          option.scrollIntoView({block:"nearest"});
+        }
+      } else if (e.key==="Enter"&&!list.hidden&&activeName>=0) {
+        e.preventDefault();pickName(activeName);
+      }
+      return;
+    }
     if (e.key!=="Enter"||e.target.dataset.conditionQuery===undefined) return;
     e.preventDefault();
     const i=e.target.dataset.conditionQuery;
@@ -664,6 +824,9 @@
     else picker.focus();
   });
   $("search").addEventListener("click",(e)=>{
+    if(e.target.id==="term") {showNameChoices();return;}
+    const choice=e.target.closest("[data-name-choice]");
+    if(choice) {pickName(Number(choice.dataset.nameChoice));return;}
     const t=e.target.closest("button");
     if (!t) return;
     if (t.dataset.addRule!==undefined) addRule(Number(t.dataset.addRule));

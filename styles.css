@@ -122,6 +122,18 @@ button.chip { border: 1px solid #c5d4c7; }
 #near-count { margin-top: 4px; }
 .near-heading { align-items: start; }
 .search-shortcut { display: inline-block; margin-top: 6px; }
+.name-combobox { position: relative; min-width: 0; align-self: end; }
+.name-suggestions {
+  position: absolute; inset-inline-start: 0; top: calc(100% + 4px); z-index: 4;
+  width: 100%; min-width: min(290px, calc(100vw - 62px)); max-height: 300px; overflow-y: auto;
+  padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 16px #1831271c;
+}
+.name-option { padding: 6px 8px; border-radius: 5px; cursor: pointer; font-size: .85rem; }
+.name-option:hover, .name-option[aria-selected="true"] { background: var(--wash); }
+.memory-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 9px; }
+.memory-controls .field { flex: 1 1 150px; max-width: 330px; min-width: 0; }
+#search-memory-status:not(:empty) { margin-top: 8px; }
 .project { display: grid; grid-template-columns: minmax(140px, .5fr) minmax(160px, 1fr) minmax(120px, .55fr); gap: 12px; padding: 14px 0; align-items: baseline; border-bottom: 1px solid var(--line); }
 .project:last-child { border-bottom: 0; }
 .project a { display: inline-block; margin: 0 8px 4px 0; }

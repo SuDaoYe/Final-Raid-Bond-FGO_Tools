@@ -19,7 +19,7 @@ def ids(traits):
     return [trait["id"] for trait in traits or []]
 
 
-def servant(entry, cn_names, bond_gear):
+def servant(entry, cn_names, bond_gear, aliases):
     visions = []
     modes = set()
     colors = set()
@@ -50,6 +50,7 @@ def servant(entry, cn_names, bond_gear):
         traits.append(2780)
     return {
         "id": entry["collectionNo"], "svtId": entry["id"], "name": cn_names.get(entry["collectionNo"], entry["name"]),
+        "aliases": aliases.get(str(entry["id"]), []),
         "native": entry["name"], "class": entry["className"], "attribute": entry["attribute"],
         "rarity": entry["rarity"], "cost": entry["cost"], "atk": entry["atkMax"],
         "atkGrowth": entry["atkGrowth"], "bond": entry["bondGrowth"], "traits": sorted(set(traits)),
@@ -105,6 +106,7 @@ def main():
     temp = tempfile.TemporaryDirectory() if options.cache is None else None
     cache = options.cache or Path(temp.name)
     cache.mkdir(parents=True, exist_ok=True)
+    aliases = json.loads((ROOT / "data" / "servant-aliases.json").read_text(encoding="utf-8"))
 
     def read(name, url):
         path = cache / name
@@ -142,7 +144,7 @@ def main():
             roster = []
             for entry in raw[servant_key]:
                 if entry["type"] in ("normal", "heroine") and entry["collectionNo"] > 0:
-                    roster.append(servant(entry, cn_names, bond_gear))
+                    roster.append(servant(entry, cn_names, bond_gear, aliases))
                     for tag in entry["traits"]:
                         all_traits[tag["id"]] = tag["name"]
             ces = []

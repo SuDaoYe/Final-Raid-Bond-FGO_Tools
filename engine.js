@@ -23,6 +23,61 @@
     return String(value ?? "").normalize("NFKC").trim().toLowerCase();
   }
 
+  function compactName(value) {
+    return fold(value).replace(/[\p{P}\p{Z}\s]+/gu, "");
+  }
+
+  function editDistanceToPart(query, name) {
+    let earlier;
+    let previous = Array(name.length+1).fill(0);
+    for (let i=1;i<=query.length;i+=1) {
+      const row=[i];
+      for (let j=1;j<=name.length;j+=1) {
+        row[j]=Math.min(row[j-1]+1,previous[j]+1,previous[j-1]+Number(query[i-1]!==name[j-1]));
+        if (i>1&&j>1&&query[i-1]===name[j-2]&&query[i-2]===name[j-1]) {
+          row[j]=Math.min(row[j],earlier[j-2]+1);
+        }
+      }
+      earlier=previous;
+      previous=row;
+    }
+    return Math.min(...previous);
+  }
+
+  function nameScore(query, name) {
+    if (!name) return Infinity;
+    if (name===query) return 0;
+    if (name.startsWith(query)) return 10;
+    if (name.includes(query)) return 20;
+    if (query.length>1) {
+      let position=-1;
+      const start=name.indexOf(query[0]);
+      for (const char of query) {
+        position=name.indexOf(char,position+1);
+        if (position<0) break;
+      }
+      if (position>=0) return 30+Math.min(8,position-start+1-query.length);
+    }
+    if (query.length<3 || name.length<query.length-2) return Infinity;
+    const distance=editDistanceToPart(query,name);
+    return distance<=(query.length>=6?2:1)?40+distance:Infinity;
+  }
+
+  function searchServantNames(servants, term) {
+    const normalized=fold(term).replace(/^(?:no\.?|从者|图鉴)\s*(?=\d)/,"");
+    const qualifier=Object.entries(classes).find(([,label])=>normalized.startsWith(fold(label)+"阶"));
+    const query=compactName(qualifier?normalized.slice(fold(qualifier[1]).length+1):normalized);
+    const candidates=qualifier?servants.filter((s)=>s.class===qualifier[0]):servants;
+    if (!query) return candidates;
+    const number=/^\d+$/.test(query)?query.replace(/^0+(?=\d)/,""):"";
+    return candidates.map((s)=>{
+      const id=String(s.id);
+      const score=number?(id===number?0:id.startsWith(number)?10:Infinity)
+        :Math.min(...[s.name,s.native,...(s.aliases||[])].map((name)=>nameScore(query,compactName(name))));
+      return {s,score};
+    }).filter(({score})=>Number.isFinite(score)).sort((a,b)=>a.score-b.score||a.s.id-b.s.id).map(({s})=>s);
+  }
+
   function bondEligible(servant, card) {
     return Boolean(card?.effects.flat().some((effect) =>
       (effect.rate > 0 || effect.flat > 0) && matches(servant.traits, effect.groups)));
@@ -49,13 +104,9 @@
     }
   }
 
-  function filterServants(servants, {term = "", job = "", rarity = "", attribute = "", groups = [], expression}, cards = new Map()) {
-    const normalized = fold(term).replace(/^no\.?\s*(?=\d)/, "");
-    const qualifier = Object.entries(classes).find(([,label]) => normalized.startsWith(fold(label) + "阶"));
-    const query = qualifier ? normalized.slice(fold(qualifier[1]).length + 1).trim() : normalized;
-    return servants.filter((s) =>
-      (!query || [s.name, s.native, String(s.id)].some((value) => fold(value).includes(query))) &&
-      (!qualifier || s.class === qualifier[0]) &&
+  function filterServants(servants, {term = "", servantId, job = "", rarity = "", attribute = "", groups = [], expression}, cards = new Map()) {
+    const matchesName=servantId?servants.filter((s)=>s.id===Number(servantId)):searchServantNames(servants,term);
+    return matchesName.filter((s) =>
       (!job || job === s.class) && (!rarity || Number(rarity) === s.rarity) &&
       (!attribute || attribute === s.attribute) &&
       groups.every((group) => !group.length || group.some((id) => s.traits.includes(id))) &&
@@ -352,7 +403,7 @@
     return {min: at(0.9), mid: at(1), max: at(1.099), chance: hits / 2, classRate, attribute, special};
   }
 
-  const api = {attributes, classes, traitPresets, fold, filterServants, conditionMatches, searchCandidates, bondEligible, matches, bondPoints, raidBudget,
+  const api = {attributes, classes, traitPresets, fold, searchServantNames, filterServants, conditionMatches, searchCandidates, bondEligible, matches, bondPoints, raidBudget,
     resolveBondInputs, optimizeBond, npDamage};
   if (typeof module === "object") module.exports = api;
   else root.FGO = api;

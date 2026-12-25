@@ -61,6 +61,19 @@
         <div id="search-filters"></div>
         <div id="trait-groups"></div>
         <div class="actions"><button type="button" id="add-group">＋ 添加条件组</button><button type="button" class="text-button" id="clear-filters">清空筛选</button></div>
+        <details class="search-memory" id="search-memory">
+          <summary>常用搜索组合</summary>
+          <div class="memory-controls">
+            <label class="field">已保存组合<select id="saved-search"></select></label>
+            <button type="button" id="load-search" disabled>应用</button>
+            <button type="button" class="text-button" id="remove-search" disabled>删除</button>
+          </div>
+          <div class="memory-controls">
+            <label class="field">组合名称<input id="search-name" maxlength="48" placeholder="留空按当前条件命名"></label>
+            <button type="button" id="save-search">保存当前</button>
+          </div>
+          <p class="small" id="search-memory-status" aria-live="polite"></p>
+        </details>
       </section>
       <section class="panel">
         <div class="section-head"><h2>筛选结果</h2><span id="result-count" class="subtle" aria-live="polite"></span></div>
