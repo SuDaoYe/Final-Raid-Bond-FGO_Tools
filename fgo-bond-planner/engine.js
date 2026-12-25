@@ -9,6 +9,7 @@
     alterEgo: "AE", moonCancer: "月", foreigner: "降临者", pretender: "伪装者",
     beast: "兽", demonGodPillar: "魔神柱", unknown: "无相性",
   };
+  const traitPresets = {chaoticSeven:{label:"混沌且七骑士", traits:[301,2858]}};
 
   function hasTrait(traits, id) {
     return id < 0 ? !traits.includes(-id) : traits.includes(id);
@@ -37,6 +38,7 @@
     const {kind, value} = condition;
     switch (kind) {
       case "trait": return hasTrait(servant.traits, Number(value));
+      case "preset": return traitPresets[value]?.traits?.every((id) => hasTrait(servant.traits, id)) || false;
       case "ce": return bondEligible(servant, cards.get(Number(value)));
       case "class": return servant.class === value;
       case "attribute": return servant.attribute === value;
@@ -48,13 +50,38 @@
   }
 
   function filterServants(servants, {term = "", job = "", rarity = "", attribute = "", groups = [], expression}, cards = new Map()) {
-    const query = fold(term).replace(/^no\.?\s*(?=\d)/, "");
+    const normalized = fold(term).replace(/^no\.?\s*(?=\d)/, "");
+    const qualifier = Object.entries(classes).find(([,label]) => normalized.startsWith(fold(label) + "阶"));
+    const query = qualifier ? normalized.slice(fold(qualifier[1]).length + 1).trim() : normalized;
     return servants.filter((s) =>
       (!query || [s.name, s.native, String(s.id)].some((value) => fold(value).includes(query))) &&
+      (!qualifier || s.class === qualifier[0]) &&
       (!job || job === s.class) && (!rarity || Number(rarity) === s.rarity) &&
       (!attribute || attribute === s.attribute) &&
       groups.every((group) => !group.length || group.some((id) => s.traits.includes(id))) &&
       (!expression || conditionMatches(s, expression, cards)));
+  }
+
+  function conditionGaps(servant, expression, cards) {
+    if (!expression || conditionMatches(servant, expression, cards)) return [];
+    if (!expression.rules) return [expression];
+    if (expression.op === "and" || expression.rules.length === 1) {
+      return expression.rules.flatMap((rule) => conditionGaps(servant, rule, cards));
+    }
+    return [expression];
+  }
+
+  function searchCandidates(servants, filters, cards = new Map()) {
+    const {expression, ...base} = filters;
+    const full = [];
+    const near = [];
+    for (const servant of filterServants(servants, base, cards)) {
+      const missing = conditionGaps(servant, expression, cards);
+      if (missing.length) near.push({servant, missing});
+      else full.push(servant);
+    }
+    near.sort((a,b) => a.missing.length - b.missing.length || b.servant.id - a.servant.id);
+    return {full, near};
   }
 
   function bondPoints(base, {front, supportFront, frontBonus, rate, flat, rateCap}) {
@@ -325,7 +352,7 @@
     return {min: at(0.9), mid: at(1), max: at(1.099), chance: hits / 2, classRate, attribute, special};
   }
 
-  const api = {attributes, classes, fold, filterServants, conditionMatches, bondEligible, matches, bondPoints, raidBudget,
+  const api = {attributes, classes, traitPresets, fold, filterServants, conditionMatches, searchCandidates, bondEligible, matches, bondPoints, raidBudget,
     resolveBondInputs, optimizeBond, npDamage};
   if (typeof module === "object") module.exports = api;
   else root.FGO = api;

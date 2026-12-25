@@ -58,8 +58,7 @@
   "expression": {
     "op": "and",
     "rules": [
-      {"kind": "trait", "value": 301},
-      {"kind": "trait", "value": 2858},
+      {"kind": "preset", "value": "chaoticSeven"},
       {"kind": "trait", "value": 2780},
       {"op": "or", "rules": [
         {"kind": "trait", "value": 203},
@@ -70,4 +69,6 @@
 }
 ~~~
 
-`kind` 支持 `trait`、`ce`、`class`、`attribute`、`rarity`、`npMode`、`npCard`。`ce` 的值为羁绊礼装图鉴 ID。`class` 例如 `caster`，`attribute` 可用 `sky`、`earth`、`human`、`star`、`beast`。`npMode` 可用 `aoe`、`single`、`support`。`npCard` 的 `1/2/3` 分别代表蓝／红／绿。`limit` 默认 25，输出的 `total` 是截断前的数量。
+`kind` 支持 `trait`、`preset`、`ce`、`class`、`attribute`、`rarity`、`npMode`、`npCard`。`preset: chaoticSeven` 将「混沌且七骑士」作为一个条件。`ce` 的值为羁绊礼装图鉴 ID。`class` 例如 `caster`，`attribute` 可用 `sky`、`earth`、`human`、`star`、`beast`。`npMode` 可用 `aoe`、`single`、`support`。`npCard` 的 `1/2/3` 分别代表蓝／红／绿。`limit` 默认 25，输出的 `total` 是截断前的数量。
+
+加上 `"includeNear": true` 可让 `near.results` 列出只差一项的候选。每项的 `missing` 给出缺少的条件，未命中的「或」组作为一个备选条件列出。`nearMaxMissing` 可提高缺项上限，填 `0` 列出全部未命中候选。
