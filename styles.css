@@ -113,6 +113,15 @@ button.chip { border: 1px solid #c5d4c7; }
 .condition-picker { display: grid; grid-template-columns: minmax(130px, .6fr) minmax(0, 1fr) auto; gap: 8px; }
 [data-condition-preview]:not(:empty) { margin-top: 7px; }
 .search-table td:first-child { min-width: 167px; }
+.search-table td:last-child { min-width: 108px; }
+.candidate-tags { min-width: 215px; }
+.candidate-tags .small { display: inline-block; margin-right: 4px; }
+.candidate-tags details { margin-top: 4px; padding-top: 4px; }
+.candidate-tags summary { font-size: .75rem; }
+.chip.missing { background: #f3dfd1; color: #733918; }
+#near-count { margin-top: 4px; }
+.near-heading { align-items: start; }
+.search-shortcut { display: inline-block; margin-top: 6px; }
 .project { display: grid; grid-template-columns: minmax(140px, .5fr) minmax(160px, 1fr) minmax(120px, .55fr); gap: 12px; padding: 14px 0; align-items: baseline; border-bottom: 1px solid var(--line); }
 .project:last-child { border-bottom: 0; }
 .project a { display: inline-block; margin: 0 8px 4px 0; }

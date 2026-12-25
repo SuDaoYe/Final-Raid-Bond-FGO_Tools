@@ -66,6 +66,15 @@
         <div class="section-head"><h2>筛选结果</h2><span id="result-count" class="subtle" aria-live="polite"></span></div>
         <div id="search-results"></div>
       </section>
+      <section class="panel" id="near-section" aria-labelledby="near-title" hidden>
+        <div class="section-head near-heading">
+          <div><h2 id="near-title">反选候选</h2><p class="small" id="near-count" aria-live="polite"></p></div>
+          <label class="field">缺项范围
+            <select id="near-scope"><option value="one">只差一项</option><option value="all">全部未命中</option></select>
+          </label>
+        </div>
+        <div id="near-results"></div>
+      </section>
     </section>
 
     <section id="damage" class="page" aria-labelledby="damage-title" hidden>

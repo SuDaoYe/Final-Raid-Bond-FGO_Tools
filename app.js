@@ -14,7 +14,7 @@
   let R, servants, ces, quests, bond, damage;
   const defaultFilters = () => ({term:"", job:"", rarity:"", attribute:"", expression:{op:"and",rules:[{op:"or",rules:[]}]}});
   let filters = defaultFilters();
-  let page = 1;
+  let page = 1, nearPage = 1;
   const nf = new Intl.NumberFormat("zh-CN");
   const fmt = (value) => nf.format(value);
   const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c]);
@@ -176,7 +176,7 @@
       ${bond.demo ? '<p class="hint warning">当前为演示配置。清空或替换为你的账号阵容和礼装后再计算。</p>' : ""}
       <div class="inline-form"><input id="roster-lookup" list="roster-list" placeholder="从者名或图鉴编号" aria-label="加入自有从者">
         <button type="button" id="roster-add">＋ 加入</button><button type="button" id="roster-empty">清空从者池</button></div>
-      ${servantList("roster-list")}<p class="hint" id="roster-message"></p>
+      ${servantList("roster-list")}<a class="search-shortcut small" href="#search">按特性挑选从者</a><p class="hint" id="roster-message"></p>
       <div class="scroll-table"><table class="roster-table"><thead><tr><th>从者</th><th>站位</th><th>绊 15</th><th>剩余点数</th><th>额外 %</th><th>冠位</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
       <p class="hint">锁定站位并勾选冠位后，可设置普通礼装、奖励礼装和专属绊礼装。普通位与奖励位都能放羁绊加成礼装。</p>
       ${locked.length ? `<details${detailsOpen?" open":""}><summary>设置锁定从者的礼装</summary>
@@ -457,6 +457,7 @@
   function ruleLabel({kind,value}) {
     switch (kind) {
       case "trait": return trait(value);
+      case "preset": return E.traitPresets[value]?.label || String(value);
       case "ce": return ces.get(value)?.name || `礼装 No.${value}`;
       case "class": return `${job(value)}阶`;
       case "attribute": return `${E.attributes[value]}属性`;
@@ -481,7 +482,9 @@
     return [
       ["羁绊礼装 · 按受益对象",R.ces.filter((c)=>c.effects.flat().some((e)=>e.groups.length))
         .sort((a,b)=>locale(a.name,b.name)).map((c)=>[`ce:${c.id}`,`${c.name} — ${ceCondition(c)}`])],
-      ["常用羁绊加成特性",pairs("trait",featured.sort((a,b)=>locale(trait(a),trait(b))))],
+      ["常用羁绊加成特性",[
+        ...pairs("preset",Object.keys(E.traitPresets)), ...pairs("trait",featured.sort((a,b)=>locale(trait(a),trait(b)))),
+      ]],
       ["职阶、星级、天地人星兽",[
         ...pairs("class",jobs().map(([key])=>key)), ...pairs("rarity",[0,1,2,3,4,5]),
         ...pairs("attribute",Object.keys(E.attributes)),
@@ -528,39 +531,85 @@
     return {op:filters.expression.op,rules:groups().filter((group)=>group.rules.length)};
   }
 
-  function describeExpression(expression) {
-    const caption = (op)=>op==="or"?" 或 ":" 且 ";
-    return expression.rules.map((group)=>{
-      const terms=group.rules.map(ruleLabel).join(caption(group.op));
-      return group.rules.length>1?`(${terms})`:terms;
-    }).join(caption(expression.op));
+  function describeExpression(condition) {
+    if (!condition.rules) return ruleLabel(condition);
+    return condition.rules.map((rule)=>{
+      const label=describeExpression(rule);
+      return rule.rules?.length>1?`(${label})`:label;
+    }).join(condition.op==="or"?" 或 ":" 且 ");
+  }
+
+  function hitRules(servant, expression) {
+    const fits=(rule)=>E.conditionMatches(servant,rule,ces);
+    if (!expression.rules) return fits(expression)?[expression]:[];
+    const rules=expression.op==="or"?expression.rules.filter(fits):expression.rules;
+    return rules.flatMap((rule)=>hitRules(servant,rule));
+  }
+
+  function searchTags(servant, expression, targeted) {
+    const toChip=(label)=>`<span class="chip">${esc(label)}</span>`;
+    const hits=[...new Map(hitRules(servant,expression).map((rule)=>[ruleKey(rule),rule])).values()];
+    const selectedCes=new Set(hits.flatMap((rule)=>rule.kind==="ce"?[rule.value]:rule.value==="chaoticSeven"?[2509]:[]));
+    const selectedTraits=new Set(hits.flatMap((rule)=>rule.kind==="trait"?[rule.value]:
+      rule.kind==="preset"?E.traitPresets[rule.value].traits:[]));
+    const titles=targeted.filter((ce)=>!selectedCes.has(ce.id)&&ce.effects.flat().some((effect)=>
+      effect.groups.length&&(effect.rate>0||effect.flat>0)&&E.matches(servant.traits,effect.groups)))
+      .map((ce)=>`${ce.name}${ce.effects.flat().some((effect)=>effect.event)?"（活动）":""}`);
+    const priority=[300,301,302,303,304,305,203,200,201,202,204,2780,2858];
+    const common=priority.filter((id)=>servant.traits.includes(id)&&!selectedTraits.has(id)).map(trait);
+    const details=servant.traits.filter((id)=>C.traitNames[id]&&id!==servant.svtId).map(trait);
+    return `<div class="candidate-tags">
+      ${hits.length?`<div><span class="small">已满足</span>${hits.map((rule)=>toChip(ruleLabel(rule))).join("")}</div>`:""}
+      ${titles.length?`<div><span class="small">${hits.length?"其他加成礼装":"适用加成礼装"}</span>${titles.slice(0,5).map(toChip).join("")}</div>`:""}
+      ${titles.length>5?`<details><summary>其余 ${titles.length-5} 张礼装</summary>${titles.slice(5).map(toChip).join("")}</details>`:""}
+      ${common.length?`<div>${common.map(toChip).join("")}</div>`:""}
+      ${details.length?`<details><summary>图鉴特性（${details.length}）</summary>${details.map(toChip).join("")}</details>`:""}
+    </div>`;
+  }
+
+  function searchTable(items, expression, targeted, current, near=false) {
+    const size=near?20:40;
+    const last=Math.max(1,Math.ceil(items.length/size));
+    current=Math.min(current,last);
+    if (near) nearPage=current;
+    else page=current;
+    if (!items.length) return hint(near?"当前没有符合缺项范围的候选。":"没有从者符合当前条件。");
+    return `<div class="scroll-table"><table class="search-table"><thead><tr><th>从者</th><th>职阶</th><th>星级</th>${near?"<th>缺少条件</th>":""}<th>满足条件与图鉴标签</th><th>操作</th></tr></thead>
+      <tbody>${items.slice((current-1)*size,current*size).map((item)=>{
+        const s=near?item.servant:item;
+        const missing=near?item.missing.map((rule)=>`<span class="chip missing">缺${esc(rule.kind==="trait"&&rule.value===2780?"灵衣":describeExpression(rule))}</span>`).join(""):"";
+        return `<tr><td><div class="icon-label">${icon(s,"servant")}<div><strong>${esc(s.name)}</strong><div class="small">No.${s.id}</div></div></div></td>
+        <td>${esc(job(s.class))}</td><td>${s.rarity} 星</td>${near?`<td>${missing}</td>`:""}<td>${searchTags(s,expression,targeted)}</td>
+        <td><button data-add-roster="${s.id}" class="text-button" type="button">${bond.rows.some((r)=>r.id===s.id)?"已在从者池":"加入编队池"}</button>
+        <button data-to-damage="${s.id}" class="text-button" type="button">算伤害</button>
+        ${link(`https://apps.atlasacademy.io/db/${region}/servant/${s.id}`,"图鉴")}</td></tr>`;
+      }).join("")}</tbody></table></div>
+      ${last>1?`<div class="actions"><button data-page="${current-1}" data-page-target="${near?"near":"main"}" ${current===1?"disabled":""}>上一页</button><span class="small">${current} / ${last}</span>
+        <button data-page="${current+1}" data-page-target="${near?"near":"main"}" ${current===last?"disabled":""}>下一页</button></div>`:""}`;
   }
 
   function renderSearchResults() {
     const expression=searchExpression();
     const summary=$("search-expression");
     if (summary) summary.textContent=describeExpression(expression)||"尚未加入组合条件。";
-    const found=E.filterServants(R.servants,{...filters,expression},ces);
-    const count=40, last=Math.max(1,Math.ceil(found.length/count));
-    page=Math.min(page,last);
-    $("result-count").textContent=`${found.length} 骑`;
-    const relevant=[...new Map(expression.rules.flatMap((g)=>g.rules).map((rule)=>[ruleKey(rule),rule])).values()];
-    if (!found.length) { $("search-results").innerHTML=hint("没有从者符合当前条件。");return; }
-    $("search-results").innerHTML=`<div class="scroll-table"><table class="search-table"><thead><tr><th>从者</th><th>职阶</th><th>星级</th><th>命中条件</th><th>操作</th></tr></thead>
-      <tbody>${found.slice((page-1)*count,page*count).map((s)=>`<tr><td><div class="icon-label">${icon(s,"servant")}<div><strong>${esc(s.name)}</strong><div class="small">No.${s.id}</div></div></div></td>
-        <td>${esc(job(s.class))}</td><td>${s.rarity} 星</td><td>${relevant.filter((rule)=>E.conditionMatches(s,rule,ces)).map((rule)=>`<span class="chip">${esc(ruleLabel(rule))}</span>`).join("")||esc(E.attributes[s.attribute]||"—")}</td>
-        <td><button data-add-roster="${s.id}" class="text-button" type="button">${bond.rows.some((r)=>r.id===s.id)?"已在从者池":"加入编队池"}</button>
-        <button data-to-damage="${s.id}" class="text-button" type="button">算伤害</button>
-        ${link(`https://apps.atlasacademy.io/db/${region}/servant/${s.id}`,"图鉴")}</td></tr>`).join("")}</tbody></table></div>
-      ${last>1?`<div class="actions"><button data-page="${page-1}" ${page===1?"disabled":""}>上一页</button><span class="small">${page} / ${last}</span>
-        <button data-page="${page+1}" ${page===last?"disabled":""}>下一页</button></div>`:""}`;
+    const {full,near}=E.searchCandidates(R.servants,{...filters,expression},ces);
+    const targeted=R.ces.filter((c)=>c.effects.flat().some((effect)=>effect.groups.length));
+    $("result-count").textContent=`${full.length} 骑`;
+    $("search-results").innerHTML=searchTable(full,expression,targeted,page);
+    $("near-section").hidden=!expression.rules.length;
+    if (expression.rules.length) {
+      const onlyOne=$("near-scope").value==="one";
+      const candidates=onlyOne?near.filter(({missing})=>missing.length===1):near;
+      $("near-count").textContent=`${candidates.length} 骑${onlyOne?"只差一项":"未完全满足组合条件"}`;
+      $("near-results").innerHTML=searchTable(candidates,expression,targeted,nearPage,true);
+    } else $("near-results").replaceChildren();
   }
 
   function addRule(i) {
     const picker=document.querySelector(`[data-condition-pick="${i}"]`);
     if (!picker.value || groups()[i].rules.some((rule)=>ruleKey(rule)===picker.value)) return;
     groups()[i].rules.push(readRule(picker.value));
-    page=1;
+    page=nearPage=1;
     renderGroups();
     renderSearchResults();
     document.querySelector(`[data-condition-query="${i}"]`).focus();
@@ -568,11 +617,11 @@
 
   $("search-example").addEventListener("click",()=>{
     filters=defaultFilters();
-    filters.expression.rules=[{op:"and",rules:[301,2858,2780].map(traitRule)},{op:"or",rules:[203,304].map(traitRule)}];
-    page=1;renderSearch();
+    filters.expression.rules=[{op:"and",rules:[{kind:"preset",value:"chaoticSeven"},traitRule(2780)]},{op:"or",rules:[203,304].map(traitRule)}];
+    page=nearPage=1;renderSearch();
   });
   $("clear-filters").addEventListener("click",()=>{
-    filters=defaultFilters();page=1;renderSearch();
+    filters=defaultFilters();page=nearPage=1;$("near-scope").value="one";renderSearch();
   });
   $("add-group").addEventListener("click",()=>{
     groups().push({op:"or",rules:[]});renderGroups();renderSearchResults();
@@ -587,10 +636,11 @@
       document.querySelector(`[data-condition-preview="${i}"]`).textContent=`${picker.options.length-1} 个可选条目`;
     }
     if (!["term","job","rarity","attribute"].includes(t.id)) return;
-    filters[t.id]=t.value;page=1;renderSearchResults();
+    filters[t.id]=t.value;page=nearPage=1;renderSearchResults();
   });
   $("search").addEventListener("change",(e)=>{
     const t=e.target;
+    if (t.id==="near-scope") {nearPage=1;renderSearchResults();return;}
     if (t.dataset.conditionPick!==undefined) {
       const row=document.querySelector(`[data-condition-preview="${t.dataset.conditionPick}"]`);
       if (!t.value) { row.textContent="";return; }
@@ -603,7 +653,7 @@
     if (t.id==="group-operator") filters.expression.op=t.value;
     else if (t.id.startsWith("operator-")) groups()[Number(t.id.slice(9))].op=t.value;
     else return;
-    page=1;renderGroups();renderSearchResults();
+    page=nearPage=1;renderGroups();renderSearchResults();
   });
   $("search").addEventListener("keydown",(e)=>{
     if (e.key!=="Enter"||e.target.dataset.conditionQuery===undefined) return;
@@ -620,9 +670,13 @@
     if (t.dataset.removeGroup!==undefined||t.dataset.removeRule) {
       if (t.dataset.removeGroup!==undefined) groups().splice(Number(t.dataset.removeGroup),1);
       else { const [group,index]=t.dataset.removeRule.split(",").map(Number);groups()[group].rules.splice(index,1); }
-      page=1;renderGroups();renderSearchResults();
+      page=nearPage=1;renderGroups();renderSearchResults();
     }
-    if (t.dataset.page) { page=Number(t.dataset.page);renderSearchResults(); }
+    if (t.dataset.page) {
+      if (t.dataset.pageTarget==="near") nearPage=Number(t.dataset.page);
+      else page=Number(t.dataset.page);
+      renderSearchResults();
+    }
     if (t.dataset.addRoster) { addServant(Number(t.dataset.addRoster));renderSearchResults(); }
     if (t.dataset.toDamage) {
       chooseAttacker(Number(t.dataset.toDamage));renderDamage();location.hash="damage";
@@ -705,7 +759,7 @@
     $("damage-form").innerHTML=`
       <div class="inline-form"><input id="attacker-lookup" list="attacker-list" value="${esc(s.name)}" aria-label="打手从者">
         <button type="button" id="choose-attacker">选用从者</button></div>
-      ${servantList("attacker-list")}<p id="attacker-message" class="hint"></p>
+      ${servantList("attacker-list")}<a class="search-shortcut small" href="#search">按特性挑选从者</a><p id="attacker-message" class="hint"></p>
       <div class="fields two">
         ${field("宝具版本",select("npIndex",nps,np?.id||"manual"))}
         ${field("宝具等级",select("level",[1,2,3,4,5].map((i)=>[i,`宝具 Lv.${i}`]),d.level))}

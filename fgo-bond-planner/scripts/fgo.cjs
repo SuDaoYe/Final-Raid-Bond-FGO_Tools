@@ -59,6 +59,7 @@ function validateExpression(expr, ces, depth = 0) {
   const {kind,value} = expr;
   const test = {
     trait:() => Number.isInteger(value) && value !== 0,
+    preset:() => Object.hasOwn(E.traitPresets, value),
     ce:() => ces.has(value),
     class:() => typeof value === "string" && /^[a-z][a-zA-Z0-9]*$/.test(value),
     attribute:() => Object.hasOwn(E.attributes, value),
@@ -172,8 +173,15 @@ function main([command, argument, ...rest]) {
   if (command === "search") {
     const ceMap = new Map(data.ces.map((c)=>[c.id,c]));
     if (input.expression) validateExpression(input.expression,ceMap);
-    const list = E.filterServants(data.servants,input,ceMap).map(summary);
-    return {...meta,...limitResults(list,amount(input,"limit",25,1,500))};
+    const limit=amount(input,"limit",25,1,500);
+    if (!toggle(input,"includeNear",false)) {
+      return {...meta,...limitResults(E.filterServants(data.servants,input,ceMap).map(summary),limit)};
+    }
+    const cap=amount(input,"nearMaxMissing",1,0,500);
+    const {full,near}=E.searchCandidates(data.servants,input,ceMap);
+    const candidates=near.filter(({missing})=>!cap||missing.length<=cap)
+      .map(({servant,missing})=>({...summary(servant),missing}));
+    return {...meta,...limitResults(full.map(summary),limit),near:limitResults(candidates,limit)};
   }
   const quest = data.quests.find((q)=>q.id===input.quest);
   assert(!input.quest || quest, `目录中没有 ${region} 关卡 ${input.quest}，可用 base 和 ap 自定义。`);
