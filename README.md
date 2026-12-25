@@ -29,6 +29,8 @@
 
 ## 图标
 
+右键或点击从者头像可查看主动技能和宝具。技能列出当前服的 Lv.10 效果，常规效果以图标、数值和回合数表示，条件触发等特殊效果附有文字。宝具包含倍率或辅助效果、其他版本，以及该从者的 Mooncell 图鉴入口。Mooncell 尚无对应图鉴时，入口会打开搜索。
+
 从者检索、编队、礼装池和伤害页显示离线头像或礼装图标。图标主要来自 BBchannel，缺项使用 Atlas Academy。生成资料时按从者内部编号匹配同一名从者，共收录 477 个从者图标与 67 个羁绊礼装图标。更新目录后可用 `python scripts/sync-icons.py --bbchannel "BBchannel 的安装目录"` 补图。游戏图标归相应权利人所有。
 
 ## 让 Agent 给配队建议
@@ -58,4 +60,4 @@ Skill 与网页共用本地算法，运行 CLI 只需要 Node.js。解压后可�
 
 本地数据使用 Atlas Academy 的分服导出和 Chaldea Data 的特性译名。伤害公式参考 [Atlas Academy 战斗公式](https://apps.atlasacademy.io/fgo-docs/deeper/battle/damage.html)。羁绊前后排、绊 15 和冠位礼装位规则对照 [FGO 羁绊规划器实现](https://github.com/Gulzar2000/fgo-bond-planner/blob/main/engine.js)。
 
-需要刷新数据时，在此目录运行 `python scripts/update-data.py`。脚本使用 Python 3 和 curl，成功后生成新的 `data/catalog.js`。更新期间保留已打包的旧数据，刷新浏览器后读取新版本。用 `python scripts/package-agent.py` 重建离线 Skill ZIP。项目及网站链接也收录于应用的「项目与网站」页。
+需要刷新数据时，在此目录运行 `python scripts/update-data.py`。脚本使用 Python 3 和 curl，更新从者目录以及技能和宝具资料。用 `python scripts/servant_details.py --sync-icons` 补齐技能效果图标，用 `python scripts/servant_details.py --sync-mooncell` 刷新 Mooncell 图鉴链接。刷新浏览器后读取新版本。用 `python scripts/package-agent.py` 重建离线 Skill ZIP。项目及网站链接也收录于应用的「项目与网站」页。

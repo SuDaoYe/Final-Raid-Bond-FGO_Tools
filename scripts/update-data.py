@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+import servant_details
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -132,6 +133,7 @@ def main():
         tasks = {key: pool.submit(read, key + ".raw", url) for key, url in refs.items()}
         raw = {key: task.result() for key, task in tasks.items()}
         regions = {}
+        detail_regions = {}
         cn_names = {s["collectionNo"]: s["name"] for s in raw["cn-servants"]}
         cn_ces = {c["collectionNo"]: c["name"] for c in raw["cncei"]}
         all_traits = {}
@@ -142,9 +144,11 @@ def main():
                 for item in raw[ce_key] if item.get("bondEquipOwner")
             }
             roster = []
+            detail_regions[region] = {}
             for entry in raw[servant_key]:
                 if entry["type"] in ("normal", "heroine") and entry["collectionNo"] > 0:
                     roster.append(servant(entry, cn_names, bond_gear, aliases))
+                    detail_regions[region][entry["collectionNo"]] = servant_details.record(entry)
                     for tag in entry["traits"]:
                         all_traits[tag["id"]] = tag["name"]
             ces = []
@@ -197,6 +201,7 @@ def main():
     tmp = target.with_suffix(".tmp")
     tmp.write_text("globalThis.FGO_CATALOG = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8")
     tmp.replace(target)
+    servant_details.write(detail_regions, ROOT)
     for region, info in regions.items():
         print(f"{region}: {len(info['servants'])} servants, {len(info['ces'])} bond CEs, {len(info['quests'])} quest phases")
 

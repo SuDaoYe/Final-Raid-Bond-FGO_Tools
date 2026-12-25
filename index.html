@@ -7,6 +7,9 @@
   <title>FGO Tools</title>
   <link rel="stylesheet" href="styles.css">
   <script defer src="data/catalog.js"></script>
+  <script defer src="data/servant-details.js"></script>
+  <script defer src="data/detail-icons.js"></script>
+  <script defer src="data/mooncell-servants.js"></script>
   <script defer src="data/icons.js"></script>
   <script defer src="engine.js"></script>
   <script defer src="app.js"></script>
@@ -114,6 +117,9 @@
     <p class="fatal" id="fatal" role="alert" hidden></p>
     <noscript>请打开 JavaScript 后重新加载页面。</noscript>
   </main>
+  <dialog id="servant-detail" class="servant-detail" aria-labelledby="servant-detail-title">
+    <div id="servant-detail-content"></div>
+  </dialog>
   <footer class="footer"><div>非官方 FGO 工具 <span id="catalog-meta"></span></div><a href="https://api.atlasacademy.io/" target="_blank" rel="noopener">Atlas Academy</a></footer>
 </body>
 </html>

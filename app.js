@@ -37,15 +37,18 @@
   const servantList = (id) => `<datalist id="${id}">${R.servants.map((s) => `<option value="${esc(s.name)}" label="No.${s.id} ${esc(job(s.class))}"></option>`).join("")}</datalist>`;
   const iconSources = globalThis.FGO_ICON_SOURCES || {};
 
-  function icon(entry, kind, compact = false) {
+  function icon(entry, kind, compact = false, interactive = true) {
     const key = `${kind}/${entry?.id}`;
     const source = iconSources[key];
     const face = entry?.face || (entry && kind==="ce" ? ces.get(entry.id)?.face : "");
     const atlasFace = /^https:\/\/static\.atlasacademy\.io\/(CN|JP)\/Faces\/[\w-]+\.png$/i.test(face || "") ? face : "";
     const src = source ? `data/icons/${key}.png` : atlasFace;
     const fallback = kind==="ce" ? "礼" : job(entry?.class || "");
-    return `<span class="game-icon${compact?" compact":""}" aria-hidden="true" title="${esc(source || (atlasFace?"Atlas Academy":""))}">
-      <span>${esc(fallback)}</span>${src ? `<img alt="" src="${esc(src)}" loading="lazy" decoding="async" ${source && atlasFace?`data-icon-fallback="${esc(atlasFace)}"`:""}>` : ""}</span>`;
+    const body=`<span aria-hidden="true">${esc(fallback)}</span>${src ? `<img alt="" src="${esc(src)}" loading="lazy" decoding="async" ${source && atlasFace?`data-icon-fallback="${esc(atlasFace)}"`:""}>` : ""}`;
+    const cls=`game-icon${compact?" compact":""}`;
+    return kind==="servant"&&entry&&interactive
+      ? `<button type="button" class="${cls}" data-servant-detail="${entry.id}" aria-haspopup="dialog" aria-label="查看${esc(entry.name)}的技能和宝具" title="右键或点击查看技能与宝具">${body}</button>`
+      : `<span class="${cls}" aria-hidden="true">${body}</span>`;
   }
 
   document.addEventListener("error",(event)=>{
@@ -55,6 +58,86 @@
       const url=img.dataset.iconFallback;
       delete img.dataset.iconFallback;
       img.src=url;
+    } else img.remove();
+  },true);
+
+  const detailDialog=$("servant-detail");
+  let detailOpener=null;
+  const detailAssets=globalThis.FGO_DETAIL_ICONS || {};
+
+  function effectIcon(path, glyph) {
+    const atlas=/^(SkillIcons|BuffIcons)\/[\w-]+\.png$/.test(path||"")
+      ? `https://static.atlasacademy.io/${region}/${path}`:"";
+    const src=atlas&&detailAssets[path]?`data/detail-icons/${path}`:atlas;
+    return `<span class="effect-icon" aria-hidden="true">${esc(glyph)}${src?
+      `<img src="${esc(src)}" alt="" ${detailAssets[path]?`data-effect-fallback="${esc(atlas)}"`:""}>`:""}</span>`;
+  }
+
+  function detailEffects(entry) {
+    return `<div class="effect-list">${entry.effects.map((e)=>{
+      const value=e.value==null?"":`${fmt(e.value)}${e.unit}`;
+      const timing=[e.turn?`${e.turn} 回合`:"",e.count?`${e.count} 次`:""].filter(Boolean).join(" · ");
+      const label=[e.label,value,e.target,timing].filter(Boolean).join(" · ");
+      return `<span class="effect-chip" title="${esc(label)}" aria-label="${esc(label)}">
+        ${effectIcon(e.icon,e.glyph)}${value?`<strong>${esc(value)}</strong>`:""}
+        ${!value?`<span>${esc(e.label)}</span>`:""}${timing?`<small aria-hidden="true">${esc(timing)}</small>`:""}</span>`;
+    }).join("")}</div>${entry.note?`<p class="hint">${esc(entry.note)}</p>`:""}`;
+  }
+
+  function detailNP(np) {
+    const color={1:"蓝卡",2:"红卡",3:"绿卡"}[np.card]||"";
+    return `<div class="detail-entry"><div class="detail-entry-title"><strong>${esc(np.name)}</strong>
+      <span class="small">${esc([color,np.mode,np.rank].filter(Boolean).join(" · "))}</span></div>
+      ${np.values.length?`<p class="small">宝具 Lv.1–5 · ${np.values.map((n)=>`${fmt(n)}%`).join(" / ")}</p>`:""}
+      ${detailEffects(np)}</div>`;
+  }
+
+  function openServantDetail(id, opener) {
+    const servant=servants.get(id);
+    if (!servant) return;
+    const data=globalThis.FGO_SERVANT_DETAILS?.[region]?.[id];
+    const wikiTitle=globalThis.FGO_MOONCELL_TITLES?.[id];
+    const wiki=wikiTitle?`https://fgo.wiki/w/${encodeURIComponent(wikiTitle)}`
+      :`https://fgo.wiki/w/Special:Search?search=${encodeURIComponent(servant.name)}`;
+    const nps=data?.nps||[];
+    $("servant-detail-content").innerHTML=`<div class="detail-header">
+      <div class="icon-label">${icon(servant,"servant",false,false)}<div><h2 id="servant-detail-title">${esc(servant.name)}</h2>
+        <p class="small">No.${id} · ${esc(job(servant.class))}阶 · ${servant.rarity} 星</p></div></div>
+      <button type="button" id="close-servant-detail" class="text-button" aria-label="关闭详情" autofocus>关闭</button></div>
+      <div class="detail-body">
+        <section aria-label="主动技能"><div class="detail-heading"><h3>主动技能</h3><span class="small">Lv.10 · 当前服优先显示强化版</span></div>
+          ${data?.skills.length?data.skills.map((skill)=>`<div class="detail-entry">
+            <div class="detail-entry-title icon-label">${effectIcon(skill.icon,skill.slot)}
+              <strong>${skill.slot}. ${esc(skill.name)}</strong>${skill.cooldown!=null?`<span class="small">CD ${skill.cooldown}</span>`:""}</div>
+            ${detailEffects(skill)}</div>`).join(""):hint("暂无主动技能资料。")}</section>
+        <section aria-label="宝具"><div class="detail-heading"><h3>宝具</h3><span class="small">附加效果示例为 Lv.1 / OC 100%</span></div>
+          ${nps.length?detailNP(nps[0]):hint("暂无宝具资料。")}
+          ${nps.length>1?`<details><summary>其他宝具版本（${nps.length-1}）</summary>${nps.slice(1).map(detailNP).join("")}</details>`:""}</section>
+      </div>
+      <div class="detail-footer">${link(wiki,wikiTitle?"在 Mooncell 查看完整图鉴 ↗":"在 Mooncell 搜索该从者 ↗")}</div>`;
+    detailOpener=opener;
+    if (!detailDialog.open) detailDialog.showModal();
+    $("close-servant-detail").focus();
+  }
+
+  for (const eventName of ["contextmenu","click"]) {
+    document.addEventListener(eventName,(e)=>{
+      const avatar=e.target.closest("[data-servant-detail]");
+      if (!avatar) return;
+      e.preventDefault();
+      openServantDetail(Number(avatar.dataset.servantDetail),avatar);
+    });
+  }
+  detailDialog.addEventListener("click",(e)=>{
+    if (e.target===detailDialog||e.target.closest("#close-servant-detail")) detailDialog.close();
+  });
+  detailDialog.addEventListener("close",()=>{ if (detailOpener?.isConnected) detailOpener.focus(); });
+  detailDialog.addEventListener("error",(e)=>{
+    const img=e.target;
+    if (!img.closest(".effect-icon")) return;
+    if (img.dataset.effectFallback) {
+      img.src=img.dataset.effectFallback;
+      delete img.dataset.effectFallback;
     } else img.remove();
   },true);
 
@@ -542,7 +625,7 @@
     if (!nameChoices.length) {closeNameChoices();return;}
     activeName=-1;
     list.innerHTML=nameChoices.map((s,index)=>`<div class="name-option icon-label" id="name-option-${index}"
-      data-name-choice="${index}" role="option" aria-selected="false">${icon(s,"servant",true)}
+      data-name-choice="${index}" role="option" aria-selected="false">${icon(s,"servant",true,false)}
       <div><strong>${esc(s.name)}</strong><div class="small">${esc(job(s.class))} · No.${s.id}</div></div></div>`).join("");
     list.hidden=false;
     $("term").setAttribute("aria-expanded","true");
