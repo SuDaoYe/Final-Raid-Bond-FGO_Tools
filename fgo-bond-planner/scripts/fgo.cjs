@@ -155,8 +155,8 @@ function main([command, argument, ...rest]) {
   assert(Object.hasOwn(catalog.regions,region), "地区应为 CN 或 JP。");
   const meta = {region, updated:catalog.updated};
   const term = rest.join(" ");
-  if (command === "servants") return {...meta,...limitResults(find(data.servants,term,(s)=>[s.native]).map((s)=>({
-    ...summary(s), bondGear:(s.bondGear||[]).map(({id,name})=>({id,name})),
+  if (command === "servants") return {...meta,...limitResults(E.searchServantNames(data.servants,term).map((s)=>({
+    ...summary(s), aliases:s.aliases, bondGear:(s.bondGear||[]).map(({id,name})=>({id,name})),
   })))};
   if (command === "quests") return {...meta,...limitResults(find(data.quests,term).map(questSummary))};
   if (command === "ces") {
