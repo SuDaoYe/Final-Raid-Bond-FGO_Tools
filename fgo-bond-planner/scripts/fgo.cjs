@@ -84,7 +84,8 @@ function makePlan(data, supplied, quest) {
     assert(lockedGrandCe===-2 || lockedGrandCe===0 || ces.has(lockedGrandCe), `找不到奖励礼装编号 ${lockedGrandCe}。`);
     const bondCe=row.bondCe??0;
     assert(bondCe===0||servants.get(row.id).bondGear?.some((c)=>c.id===bondCe), `从者 ${row.id} 的专属绊礼装编号无效。`);
-    return {id:row.id, position, lockedCe, lockedGrandCe, bondCe, combatCost:amount(row,"combatCost",12,0,30),
+    assert(!row.form||servants.get(row.id).forms?.some((f)=>f.form===row.form&&f.form!=="paladin-sword"), "未知或不可用于编队的从者形态。");
+    return {id:row.id, position, form:row.form, journey:toggle(row,"journey",true), lockedCe, lockedGrandCe, bondCe, combatCost:amount(row,"combatCost",12,0,30),
       room:row.room == null ? null : amount(row,"room"), bonus:amount(row,"bonus",0),
       maxBond:toggle(row,"maxBond",false), grand:toggle(row,"grand",false)};
   });
@@ -108,6 +109,7 @@ function makePlan(data, supplied, quest) {
   const minutes=amount(supplied,"minutes",0,0,100000,false), apBudget=amount(supplied,"apBudget",0);
   return {
     rows, cards:ceIds("cards"), unmlb:ceIds("unmlb"), support, goal, minutes, apBudget,
+    quest:quest?.id||0,
     demo:toggle(supplied,"demo",false), supportName:String(supplied.supportName || servants.get(supportServant)?.name || ""),
     supportGrand:toggle(supplied,"supportGrand",false),
     supportServant, supportBondCe,
@@ -134,6 +136,7 @@ function solve(data, config) {
     goalPerMinute:Number((out.score*60/out.budget.seconds).toFixed(2)),
     team:out.members.map((m) => ({
       ...summary(m.row.servant), position:m.front?"front":"back", bond15:Boolean(m.row.maxBond), grand:m.grand,
+      form:m.row.servant.form, formName:m.row.servant.formName, teamBondPercent:(m.row.teamBondRate||0)/10,
       bondPerRun:m.perRun, effectiveBond:m.useful, ce:equip(m.ce), grandCe:equip(m.grandCe,0), bondCe:equip(m.bondCe,0),
     })),
     support:support.position==="none" ? null : {position:support.position,name:config.supportName||"助战",grand:support.grand,
@@ -156,7 +159,8 @@ function main([command, argument, ...rest]) {
   const meta = {region, updated:catalog.updated};
   const term = rest.join(" ");
   if (command === "servants") return {...meta,...limitResults(E.searchServantNames(data.servants,term).map((s)=>({
-    ...summary(s), aliases:s.aliases, bondGear:(s.bondGear||[]).map(({id,name})=>({id,name})),
+    ...summary(s), aliases:s.aliases, forms:s.forms?.filter((f)=>f.form!=="paladin-sword").map(({form,formName,cost})=>({form,formName,cost})),
+    bondGear:(s.bondGear||[]).map(({id,name})=>({id,name})),
   })))};
   if (command === "quests") return {...meta,...limitResults(find(data.quests,term).map(questSummary))};
   if (command === "ces") {
@@ -195,7 +199,7 @@ function main([command, argument, ...rest]) {
     const seconds = amount({seconds:stagePace},"seconds",config.seconds,1,86400,false);
     const info = {quest:questSummary(q), seconds,
       secondsSource:stagePace!=null?"stage":input.seconds!=null?"shared":"default"};
-    try { return {...info,...solve(data,{...config,base:q.bond,ap:q.ap,event:q.event,seconds})}; }
+    try { return {...info,...solve(data,{...config,quest:q.id,base:q.bond,ap:q.ap,event:q.event,seconds})}; }
     catch (error) { return {...info,error:error.message}; }
   })};
 }
