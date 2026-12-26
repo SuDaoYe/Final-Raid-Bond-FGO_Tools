@@ -159,8 +159,19 @@
     });
   }
 
+  function servantForm(servant, key) {
+    const form = servant?.forms?.find((f) => f.form === key) || servant?.forms?.[0];
+    return form ? {...servant,...form} : servant;
+  }
+
+  function formBondRate(servant, quest) {
+    const passive = servant?.bondPassive;
+    return passive && passive.fields.some((id) => quest?.fields?.includes(id)) ? passive.rate : 0;
+  }
+
   function resolveBondInputs(data, config) {
     const servants = new Map(data.servants.map((s) => [s.id, s]));
+    const quest = data.quests.find((q) => q.id === config.quest);
     const ces = new Map(data.ces.map((c) => [c.id, c]));
     const normal = new Set(config.unmlb || []);
     const card = (id, mlb = !normal.has(id)) => ces.has(id) ? {...ces.get(id), mlb} : null;
@@ -171,12 +182,13 @@
       return {...found, cost:0, mlb:true};
     };
     const rows = config.rows.map((row) => {
-      const servant = servants.get(row.id);
+      const servant = servantForm(servants.get(row.id),row.id === 1 && quest?.mashForm ? quest.mashForm : row.form);
       const lockedCard = row.lockedCe === -1
         ? {id:-row.id, name:"自定义战斗礼装", cost:row.combatCost ?? 12, effects:[[],[]]}
         : card(row.lockedCe);
       const grand = config.grand && row.grand && ["front","back"].includes(row.position);
       return {...row, servant, lockedCard, enabled:row.position !== "off",
+        teamBondRate:row.journey === false ? 0 : formBondRate(servant,quest),
         rewardCard:grand ? card(row.lockedGrandCe) : null,
         dedicatedCard:grand ? bondCard(servant,row.bondCe) : null,
         position:row.position === "off" ? "auto" : row.position || "auto"};
@@ -232,6 +244,23 @@
   }
 
   function optimizeBond(rows, cards, support, config) {
+    const optionalBonus = rows.find((row) => row.enabled !== false && row.position === "auto" && row.teamBondRate);
+    if (optionalBonus) {
+      const alternatives = [{...optionalBonus, enabled:false},
+        {...optionalBonus, position:"front"}, {...optionalBonus, position:"back"}];
+      const results = [];
+      let failure;
+      for (const candidate of alternatives) {
+        try {
+          results.push(optimizeBond(rows.map((row) => row === optionalBonus ? candidate : row),cards,support,config));
+        } catch (error) {
+          failure = error;
+        }
+      }
+      if (!results.length) throw failure;
+      results.sort((a,b) => b.score-a.score || b.useful-a.useful || b.members.length-a.members.length || a.cost-b.cost);
+      return {...results[0], complete:results.every((r) => r.complete), examined:sum(results.map((r) => r.examined))};
+    }
     const budget = raidBudget(config);
     if (!budget.runs) throw new Error("AP 或可刷时间不足以打一局。");
     const available = rows.filter((row) => row.enabled !== false);
@@ -266,6 +295,7 @@
       : support.cards.flatMap((card) => activeEffects(card, config.event, true));
     const lockedEffects = lockedCards.flatMap((card) => activeEffects(card, config.event, false));
     const lockedAura = locked.filter((row) => row.maxBond).length;
+    const formAura = sum(locked.map((row) => row.teamBondRate || 0));
     const possibleAura = Math.min(maxOwn - locked.length, optional.filter((row) => row.maxBond).length);
     const minOptional = optional.map((row) => row.servant.cost).sort((a, b) => a - b);
     let best;
@@ -280,7 +310,7 @@
         const effects = supportEffects.concat(lockedEffects, gear.paid.concat(gear.extra)
           .flatMap((card) => activeEffects(card, config.event, false)));
         for (let aura = 0; aura <= Math.min(n, possibleAura); aura += 1) {
-          const bondAura = (lockedAura + aura) * config.aura;
+          const bondAura = (lockedAura + aura) * config.aura + formAura;
           function points(row, front) {
             const applied = effects.filter((e) => matches(row.servant.traits, e.groups));
             const perRun = bondPoints(config.base, {
@@ -404,7 +434,7 @@
   }
 
   const api = {attributes, classes, traitPresets, fold, searchServantNames, filterServants, conditionMatches, searchCandidates, bondEligible, matches, bondPoints, raidBudget,
-    resolveBondInputs, optimizeBond, npDamage};
+    servantForm, formBondRate, resolveBondInputs, optimizeBond, npDamage};
   if (typeof module === "object") module.exports = api;
   else root.FGO = api;
 })(globalThis);

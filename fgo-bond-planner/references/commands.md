@@ -43,6 +43,7 @@
 - `quest` 取 `quests` 输出的 ID，读取基础羁绊、AP、活动 ID 与冠位开关。自定义关卡省略 `quest` 或设为 `0`，并提供 `base`、`ap`。可在已知关卡输入中覆写这些值。`cost` 为自有队伍 COST 上限。
 - `runs` 是计划局数上限。只填 `minutes` 或 `apBudget` 时，按预算推算可刷局数。`seconds` 默认为 85，`tea` 默认为 0，`teaMultiplier` 默认为 2。`compare` 用 `pace` 中以关卡 ID 为键的秒数覆盖全局 `seconds`。
 - `position` 可填 `front`、`back`、`auto` 或 `off`，默认 `auto`。`room` 是离目标剩余点数，省略按不限。`maxBond:true` 表示已绊 15，通常给队友 +25%，自身有效收益为 0。
+- 玛修（No.1）的 `form` 可用 `base`、`base-early`、`base-initial`、`ortenaus`、`ortenaus-upgraded` 或 `paladin`。终章幻想树追忆战覆盖为圣骑士（16 COST）。`journey:false` 表示「占星的旅途」尚未解锁。默认已解锁，有关卡条件时给己方全队 +20%。输出含实际 `form`、`formName` 和 `teamBondPercent`。
 - 冠位关卡给锁定上场的成员设置 `grand:true` 后，可以同时带普通礼装、奖励礼装和自己的专属绊礼装。`lockedCe` 锁普通礼装，填 `-1` 表示自定义战斗礼装，`combatCost` 默认为 12。`lockedGrandCe` 锁奖励礼装，`0` 自动分配，`-2` 留空。两格都可放羁绊加成礼装，只有普通位计 COST。`bondCe` 填专属绊礼装的图鉴 ID，可从 `servants` 结果的 `bondGear` 查看。输出的三个位置依次为 `ce`、`grandCe`、`bondCe`。
 - `goal` 为主刷从者的图鉴编号，默认最大化全队。`support` 可填 `front`、`back` 或 `none`，默认无助战。`supportPrimary` 和 `supportSecondary` 填普通位及奖励位的礼装 ID，奖励位需 `supportGrand:true` 和冠位关。助战还有专属绊礼装时，填写 `supportServant` 和 `supportBondCe`。`supportMlb` 与 `supportMlb2` 默认满破。`unmlb` 列出自有的未满破礼装 ID。
 - `rate`、`aura`、`rateCap` 与每行 `bonus` 使用千分比，`200` 等于 `+20%`。`flat` 是额外固定点数。默认前排规则为前排 +20%，助战在前排时全队额外 +4%，可设 `frontBonus:false` 切换。

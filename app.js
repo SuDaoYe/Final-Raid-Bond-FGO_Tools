@@ -42,12 +42,14 @@
     const source = iconSources[key];
     const face = entry?.face || (entry && kind==="ce" ? ces.get(entry.id)?.face : "");
     const atlasFace = /^https:\/\/static\.atlasacademy\.io\/(CN|JP)\/Faces\/[\w-]+\.png$/i.test(face || "") ? face : "";
-    const src = source ? `data/icons/${key}.png` : atlasFace;
+    const local = source ? `data/icons/${key}.png` : "";
+    const src = entry?.form && atlasFace ? atlasFace : local || atlasFace;
+    const fallbackSrc = entry?.form ? local : source ? atlasFace : "";
     const fallback = kind==="ce" ? "礼" : job(entry?.class || "");
-    const body=`<span aria-hidden="true">${esc(fallback)}</span>${src ? `<img alt="" src="${esc(src)}" loading="lazy" decoding="async" ${source && atlasFace?`data-icon-fallback="${esc(atlasFace)}"`:""}>` : ""}`;
+    const body=`<span aria-hidden="true">${esc(fallback)}</span>${src ? `<img alt="" src="${esc(src)}" loading="lazy" decoding="async" ${fallbackSrc&&fallbackSrc!==src?`data-icon-fallback="${esc(fallbackSrc)}"`:""}>` : ""}`;
     const cls=`game-icon${compact?" compact":""}`;
     return kind==="servant"&&entry&&interactive
-      ? `<button type="button" class="${cls}" data-servant-detail="${entry.id}" aria-haspopup="dialog" aria-label="查看${esc(entry.name)}的技能和宝具" title="右键或点击查看技能与宝具">${body}</button>`
+      ? `<button type="button" class="${cls}" data-servant-detail="${entry.id}" data-detail-form="${esc(entry.form||"")}" aria-haspopup="dialog" aria-label="查看${esc(entry.name)}的技能和宝具" title="右键或点击查看技能与宝具">${body}</button>`
       : `<span class="${cls}" aria-hidden="true">${body}</span>`;
   }
 
@@ -92,19 +94,21 @@
       ${detailEffects(np)}</div>`;
   }
 
-  function openServantDetail(id, opener) {
-    const servant=servants.get(id);
+  function openServantDetail(id, opener, form) {
+    const servant=E.servantForm(servants.get(id),form);
     if (!servant) return;
-    const data=globalThis.FGO_SERVANT_DETAILS?.[region]?.[id];
+    const data=servant.details||globalThis.FGO_SERVANT_DETAILS?.[region]?.[id];
     const wikiTitle=globalThis.FGO_MOONCELL_TITLES?.[id];
     const wiki=wikiTitle?`https://fgo.wiki/w/${encodeURIComponent(wikiTitle)}`
       :`https://fgo.wiki/w/Special:Search?search=${encodeURIComponent(servant.name)}`;
     const nps=data?.nps||[];
     $("servant-detail-content").innerHTML=`<div class="detail-header">
       <div class="icon-label">${icon(servant,"servant",false,false)}<div><h2 id="servant-detail-title">${esc(servant.name)}</h2>
-        <p class="small">No.${id} · ${esc(job(servant.class))}阶 · ${servant.rarity} 星</p></div></div>
+        <p class="small">No.${id} · ${esc(job(servant.class))}阶 · ${servant.rarity} 星 · COST ${servant.cost}</p></div></div>
       <button type="button" id="close-servant-detail" class="text-button" aria-label="关闭详情" autofocus>关闭</button></div>
       <div class="detail-body">
+        ${servant.forms?.length?field("战斗形态",select("detail-form",formChoices(servant,true),servant.form)):""}
+        ${servant.bondPassive?hint(`${servant.bondPassive.name}：指定关卡中全队羁绊 +${servant.bondPassive.rate/10}%，助战时无效。`):""}
         <section aria-label="主动技能"><div class="detail-heading"><h3>主动技能</h3><span class="small">Lv.10 · 当前服优先显示强化版</span></div>
           ${data?.skills.length?data.skills.map((skill)=>`<div class="detail-entry">
             <div class="detail-entry-title icon-label">${effectIcon(skill.icon,skill.slot)}
@@ -125,13 +129,18 @@
       const avatar=e.target.closest("[data-servant-detail]");
       if (!avatar) return;
       e.preventDefault();
-      openServantDetail(Number(avatar.dataset.servantDetail),avatar);
+      openServantDetail(Number(avatar.dataset.servantDetail),avatar,avatar.dataset.detailForm);
     });
   }
   detailDialog.addEventListener("click",(e)=>{
     if (e.target===detailDialog||e.target.closest("#close-servant-detail")) detailDialog.close();
   });
   detailDialog.addEventListener("close",()=>{ if (detailOpener?.isConnected) detailOpener.focus(); });
+  detailDialog.addEventListener("change",(event)=>{
+    if (event.target.id!=="detail-form"||!detailOpener) return;
+    openServantDetail(Number(detailOpener.dataset.servantDetail),detailOpener,event.target.value);
+    $("detail-form").focus();
+  });
   detailDialog.addEventListener("error",(e)=>{
     const img=e.target;
     if (!img.closest(".effect-icon")) return;
@@ -256,9 +265,15 @@
   function renderRoster() {
     const detailsOpen=$("roster-editor").querySelector("details")?.open;
     const rows = bond.rows.map((r) => {
-      const s = servants.get(r.id);
+      const quest=quests.get(bond.quest);
+      const forced=r.id===1&&quest?.mashForm;
+      const s=E.servantForm(servants.get(r.id),forced||r.form);
       const name = esc(s.name);
-      return `<tr data-row="${s.id}"><td><div class="icon-label">${icon(s,"servant")}<div><strong>${name}</strong><br><span class="small">${esc(job(s.class))} · COST ${s.cost}</span></div></div></td>
+      const rate=r.journey===false?0:E.formBondRate(s,quest);
+      const forms=s.forms?`<select data-row-field="form" aria-label="玛修战斗形态"${forced?" disabled":""}>${formChoices(s).map(([key,label])=>opt(key,label,s.form)).join("")}</select>
+        <label class="check"><input type="checkbox" data-row-field="journey"${r.journey!==false?" checked":""}>已解锁占星的旅途</label>
+        <div class="small">${forced?"关卡指定圣骑士 · ":""}${rate?`全队羁绊 +${rate/10}%`:"本关占星加成 +0%"}</div>`:"";
+      return `<tr data-row="${s.id}"><td><div class="icon-label">${icon(s,"servant")}<div><strong>${name}</strong><br><span class="small">${esc(job(s.class))} · COST ${s.cost}</span>${forms}</div></div></td>
         <td><select data-row-field="position" aria-label="${name}站位">${[["auto","补位池"],["front","锁前排"],["back","锁后排"],["off","排除"]].map(([k,l])=>opt(k,l,r.position||"auto")).join("")}</select></td>
         <td><input data-row-field="maxBond" type="checkbox" aria-label="${name}绊 15"${r.maxBond ? " checked" : ""}></td>
         <td><input data-row-field="room" type="number" min="0" placeholder="不限" value="${esc(r.room??"")}" aria-label="${name}剩余羁绊"></td>
@@ -276,6 +291,11 @@
       <p class="hint">锁定站位并勾选冠位后，可设置普通礼装、奖励礼装和专属绊礼装。普通位与奖励位都能放羁绊加成礼装。</p>
       ${locked.length ? `<details${detailsOpen?" open":""}><summary>设置锁定从者的礼装</summary>
         ${locked.map(renderLockedGear).join("")}</details>` : ""}`;
+  }
+
+  function formChoices(servant, battleStates=false) {
+    return (servant.forms||[]).filter((f)=>battleStates||f.form!=="paladin-sword")
+      .map((f)=>[f.form,`${f.formName}（COST ${f.cost}）`]);
   }
 
   function renderLockedGear(row) {
@@ -362,14 +382,15 @@
     output.innerHTML=`<div class="scroll-table"><table><thead><tr><th>档位</th><th>基础羁绊</th><th>每局秒数</th><th>局数</th><th>目标有效羁绊</th><th>每分钟</th></tr></thead><tbody>${stages.map((q)=>
       `<tr><td>${esc(q.name.slice(-1))}</td><td>${fmt(q.bond)}</td><td><input type="number" min="1" max="86400" value="${bond.pace[q.id]||bond.seconds}" data-raid-pace="${q.id}" aria-label="${esc(q.name)}每局秒数"></td><td colspan="3" data-raid-result="${q.id}">计算中…</td></tr>`).join("")}</tbody></table></div>
       <p class="hint">各档分别使用同一套 AP、茶壶和时间预算。修改单局耗时可比较不同难度的周回效率。</p>`;
-    const {rows,cards,support}=bondInputs();
     setTimeout(()=>{
       if (!output.isConnected) return;
       for (const q of stages) {
         const cell=output.querySelector(`[data-raid-result="${q.id}"]`);
         try {
-          const out=E.optimizeBond(rows,cards,support,{...bond,base:q.bond,ap:q.ap,event:q.event,
-            seconds:bond.pace[q.id]||bond.seconds,searchLimit:500});
+          const config={...bondConfig(),quest:q.id,base:q.bond,ap:q.ap,event:q.event,
+            seconds:bond.pace[q.id]||bond.seconds,searchLimit:500};
+          const {rows,cards,support}=E.resolveBondInputs(R,config);
+          const out=E.optimizeBond(rows,cards,support,config);
           cell.outerHTML=`<td>${fmt(out.budget.runs)}</td><td>${fmt(out.score)}${out.complete?"":" *"}</td>
             <td>${fmt(Math.round(out.score*60/out.budget.seconds))}</td>`;
         } catch (err) { cell.textContent=err.message; }
@@ -403,6 +424,7 @@
           for (const m of members) {
             const gear=teamGear(m.ce,m.grandCe,m.bondCe,m.grand);
             html += `<div class="team-line"><div class="icon-label">${icon(m.row.servant,"servant")}<div><strong>${esc(m.row.servant.name)}</strong>
+              ${m.row.servant.formName?`<div class="small">${esc(m.row.servant.formName)} · COST ${m.row.servant.cost}${m.row.teamBondRate?` · 全队羁绊 +${m.row.teamBondRate/10}%`:""}</div>`:""}
               <div class="small">${fmt(m.perRun)} / 局${m.row.maxBond?"，绊 15 已满":""}</div></div></div><span class="points">+${fmt(m.useful)}</span>
               <div class="team-gear small">${gear}</div></div>`;
           }
@@ -454,8 +476,8 @@
       return;
     } else if (t.dataset.rowField) {
       const r=bond.rows.find((row)=>row.id===Number(t.closest("tr").dataset.row)), k=t.dataset.rowField;
-      r[k]=t.type==="checkbox"?t.checked:k==="position"?t.value:k==="room"?(t.value===""?null:Math.trunc(num(t.value,0,0))):Math.round(num(t.value,0,0)*10);
-      if (k==="position"||k==="grand") renderRoster();
+      r[k]=t.type==="checkbox"?t.checked:["position","form"].includes(k)?t.value:k==="room"?(t.value===""?null:Math.trunc(num(t.value,0,0))):Math.round(num(t.value,0,0)*10);
+      if (["position","grand","form","journey"].includes(k)) renderRoster();
     } else if (t.dataset.gearServant || t.dataset.combatCost) {
       const r=bond.rows.find((row)=>row.id===Number(t.dataset.gearServant||t.dataset.combatCost));
       if (t.dataset.combatCost) r.combatCost=Math.trunc(num(t.value,12,0,30));
@@ -522,7 +544,7 @@
     damage.quest=bond.quest;
     damage.wave=0;
     const attacker=bond.rows.find((r)=>r.position==="front");
-    if (attacker) chooseAttacker(attacker.id);
+    if (attacker) chooseAttacker(attacker.id,attacker.form);
     renderDamage();
   });
 
@@ -929,10 +951,12 @@
     }
   });
 
-  function chooseAttacker(id) {
+  function chooseAttacker(id, form) {
     if (!servants.has(id)) return;
     damage.attacker=id;
-    damage.atk=servants.get(id).atk;
+    const initial=E.servantForm(servants.get(id),id===1?(quests.get(damage.quest)?.mashForm||form):"");
+    damage.form=initial.form;
+    damage.atk=initial.atk;
     damage.npIndex="";
     damage.target=0;
   }
@@ -990,13 +1014,16 @@
   }
 
   function selectedNP() {
-    const d=damage, list=servants.get(d.attacker).nps;
+    const d=damage, list=E.servantForm(servants.get(d.attacker),d.form).nps;
+    if (d.attacker===1&&d.form!=="paladin-sword"&&d.npIndex!=="manual") return null;
     return d.npIndex==="manual"?null:list.find((n)=>String(n.id)===String(d.npIndex))||list[0]||null;
   }
 
   function renderDamageForm() {
-    const d=damage, s=servants.get(d.attacker), np=selectedNP();
-    const nps=[...s.nps.map((n)=>[n.id,`${n.name} · ${n.scope?"全体":"单体"} · ${n.rank>1?"强化版":"基础版"} (${n.id})`]),["manual","自填倍率与卡色"]];
+    const d=damage, s=E.servantForm(servants.get(d.attacker),d.form), np=selectedNP();
+    const supportForm=s.forms&&s.form!=="paladin-sword";
+    const nps=supportForm?[["support",`${s.details.nps[0]?.name||"辅助宝具"} · 无直接伤害`],["manual","自填倍率与卡色"]]:
+      [...s.nps.map((n)=>[n.id,`${n.name} · ${n.scope?"全体":"单体"} · ${n.rank>1?"强化版":"基础版"} (${n.id})`]),["manual","自填倍率与卡色"]];
     const baseBuffs=[["攻击力提升 %","atkBuff"],["指令卡性能 %","cardBuff"],["宝具威力 %","npBuff"],
       ["特攻状态／威力 %","powerBuff"],["活动威力 %","eventBuff"],["宝具自带特攻倍率 %（0 自动）","special"]];
     const advanced=[["敌方防御 %","defense"],["敌方卡色耐性 %","cardResist"],["敌方特殊耐性 %","specialDefense"],
@@ -1007,13 +1034,14 @@
         <button type="button" id="choose-attacker">选用从者</button></div>
       ${servantList("attacker-list")}<a class="search-shortcut small" href="#search">按特性挑选从者</a><p id="attacker-message" class="hint"></p>
       <div class="fields two">
-        ${field("宝具版本",select("npIndex",nps,np?.id||"manual"))}
+        ${s.forms?field("玛修战斗形态",select("damage-form-choice",formChoices(s,true),s.form)):""}
+        ${field("宝具版本",select("npIndex",nps,np?.id||(supportForm&&d.npIndex!=="manual"?"support":"manual")))}
         ${field("宝具等级",select("level",[1,2,3,4,5].map((i)=>[i,`宝具 Lv.${i}`]),d.level))}
         ${field("Overcharge",select("oc",[1,2,3,4,5].map((i)=>[i,`${i*100}%`]),d.oc))}
         ${field("从者 ATK（可改为实际等级）",input("atk",d.atk))}
         ${field("芙芙与礼装额外 ATK",input("extraAtk",d.extraAtk))}
-        ${!np?field("卡色",select("card",[[1,"Arts"],[2,"Buster"],[3,"Quick"]],d.card)):""}
-        ${!np?field("自填宝具倍率 %",input("multiplier",d.multiplier)):""}
+        ${!np&&(!supportForm||d.npIndex==="manual")?field("卡色",select("card",[[1,"Arts"],[2,"Buster"],[3,"Quick"]],d.card)):""}
+        ${!np&&(!supportForm||d.npIndex==="manual")?field("自填宝具倍率 %",input("multiplier",d.multiplier)):""}
         ${wave.length>1&&(!np||!np.scope)?field("单体目标",select("target",[[0,"逐个敌人分别试算"],...wave.map((e)=>[e.key,`第 ${e.wave} 波 · ${e.name}`])],d.target)):""}
       </div><div class="fields">${baseBuffs.map(([l,k])=>field(l,input(k,d[k],k==="special"?0:-100,10000,.1))).join("")}</div>
       <details><summary>敌方减伤、固定伤害与职阶修正</summary>
@@ -1029,7 +1057,12 @@
 
   function calcDamage() {
     const el=$("damage-output");
-    const d=damage, np=selectedNP(), s=servants.get(d.attacker);
+    const d=damage, np=selectedNP(), s=E.servantForm(servants.get(d.attacker),d.form);
+    if (s.forms&&!np&&d.npIndex!=="manual") {
+      el.innerHTML=`<div class="summary-box icon-label">${icon(s,"servant")}<div><h3>${esc(s.formName)}</h3>
+        <p class="small">${esc(s.details.nps[0]?.name||"此阶段尚无可用宝具")} · 无直接伤害</p></div></div>`;
+      return;
+    }
     let list=waveEnemies();
     if (d.target&&(!np||!np.scope)) list=list.filter((e)=>e.key===d.target);
     if (!list.length) {
@@ -1137,6 +1170,10 @@
     if (t.id==="damage-quest") { damage.quest=Number(t.value);damage.wave=0;damage.target=0;renderDamage();return; }
     if (t.id==="wave") { damage.wave=Number(t.value);damage.target=0;renderDamage();return; }
     if (t.id==="npIndex") { damage.npIndex=t.value;damage.target=0;renderDamageForm(); }
+    if (t.id==="damage-form-choice") {
+      const form=E.servantForm(servants.get(damage.attacker),t.value);
+      damage.form=form.form;damage.atk=form.atk;damage.npIndex="";damage.target=0;renderDamageForm();
+    }
     if (["level","oc","card","target"].includes(t.id)) damage[t.id]=t.id==="target"?t.value:Number(t.value);
     calcDamage();
   });

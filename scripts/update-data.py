@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import servant_details
+import mash_forms
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -128,6 +129,8 @@ def main():
         "fuyuki": API + "/nice/CN/war/100", "role": API + "/export/JP/NiceClass.json",
         "classrelation": API + "/export/JP/NiceClassRelation.json",
         "attr": API + "/export/JP/NiceAttributeRelation.json", "traitMap": TRAITS,
+        **{f"mash{r}": f"{API}/nice/{r}/servant/1?lore=true" for r in ("CN", "JP")},
+        **{f"mashSword{r}": f"{API}/nice/{r}/skill/2477450" for r in ("CN", "JP")},
     }
     with ThreadPoolExecutor(max_workers=12) as pool:
         tasks = {key: pool.submit(read, key + ".raw", url) for key, url in refs.items()}
@@ -147,7 +150,10 @@ def main():
             detail_regions[region] = {}
             for entry in raw[servant_key]:
                 if entry["type"] in ("normal", "heroine") and entry["collectionNo"] > 0:
-                    roster.append(servant(entry, cn_names, bond_gear, aliases))
+                    row = servant(entry, cn_names, bond_gear, aliases)
+                    if row["id"] == 1:
+                        row["forms"] = mash_forms.build(raw[f"mash{region}"], raw[f"mashSword{region}"], row["nps"])
+                    roster.append(row)
                     detail_regions[region][entry["collectionNo"]] = servant_details.record(entry)
                     for tag in entry["traits"]:
                         all_traits[tag["id"]] = tag["name"]
@@ -180,6 +186,8 @@ def main():
                     "ap": phase["consume"], "bond": phase["bond"], "grand": phase["extraDetail"].get("isUseGrandBoard") == 1,
                     "raid": "raid" in phase["flags"], "event": next((g["groupId"] for g in phase["groups"] if g["type"] == "eventQuest"), 0),
                     "opens": phase["openedAt"], "waves": waves,
+                    "fields": sorted({t["id"] for k in ("individuality", "phaseIndividuality") for t in phase[k]}),
+                    "mashForm": "paladin" if 4000801 <= q <= 4000848 else "",
                 })
             info["quests"] = quests
     trait_names = {key: translations.get("CN") or translations.get("JP") or translations.get("NA")
