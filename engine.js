@@ -386,7 +386,7 @@
     const extra = [...best.gear.extra];
     best.members = best.members.sort((a, b) => Number(b.front) - Number(a.front)).map((m) => {
       const crown = grand.includes(m.row);
-      return {...m, grand:crown, ce:m.row.lockedCard || paid.shift(),
+      return {...m, grand:crown, ce:(locked.includes(m.row) && m.row.lockedCard) || paid.shift(),
         grandCe:crown ? m.row.rewardCard || (openGrand.includes(m.row) ? extra.shift() : undefined) : undefined,
         bondCe:crown ? m.row.dedicatedCard : undefined};
     });
@@ -433,7 +433,7 @@
     return {min: at(0.9), mid: at(1), max: at(1.099), chance: hits / 2, classRate, attribute, special};
   }
 
-  const api = {attributes, classes, traitPresets, fold, searchServantNames, filterServants, conditionMatches, searchCandidates, bondEligible, matches, bondPoints, raidBudget,
+  const api = {attributes, classes, traitPresets, fold, searchServantNames, filterServants, conditionMatches, searchCandidates, bondEligible, matches, activeEffects, bondPoints, raidBudget,
     servantForm, formBondRate, resolveBondInputs, optimizeBond, npDamage};
   if (typeof module === "object") module.exports = api;
   else root.FGO = api;

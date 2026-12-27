@@ -34,6 +34,7 @@
         <div><h1 id="bond-title">柱子战羁绊规划</h1><p>锁定打手和助战，按你的 COST、茶壶和可刷时间求解站位与礼装。</p></div>
         <a href="#damage" class="outline-link" id="bond-to-damage">核对本关伤害 <span aria-hidden="true">↗</span></a>
       </div>
+      <button class="mobile-solve primary" id="mobile-solve">计算并查看推荐编队 ↓</button>
       <div class="bond-layout">
         <div>
           <form id="bond-settings" class="panel">
@@ -52,6 +53,12 @@
         <aside class="result-panel" aria-labelledby="bond-result-title">
           <div class="result-attached">
             <div class="section-head"><h2 id="bond-result-title">推荐编队</h2><button type="button" id="solve-bond" class="primary">计算羁绊</button></div>
+            <div class="plan-actions">
+              <button id="pin-plan" disabled>保存方案</button>
+              <button id="undo-plan" hidden>撤销调整</button>
+              <span class="small" role="status" id="plan-note"></span>
+            </div>
+            <details id="plan-book"><summary></summary><div id="plan-list"></div></details>
             <div id="bond-output" aria-live="polite"></div>
           </div>
         </aside>

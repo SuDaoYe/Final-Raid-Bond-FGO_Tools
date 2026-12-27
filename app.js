@@ -343,7 +343,9 @@
     }).join("")}</tbody></table>`;
   }
 
-  function stale() {
+  function stale(keepUndo=false) {
+    if (!keepUndo) undoPlan=null;
+    clearResult();
     save();
     if (!$("stale-bond")) $("bond-output").insertAdjacentHTML("afterbegin",'<p class="hint warning" id="stale-bond">配置已修改。点击「计算羁绊」更新结果。</p>');
     if ($("raid-comparison")?.children.length) $("raid-comparison").innerHTML = hint("配置已修改。重新点击「对照同柱六档」更新对照。");
@@ -386,6 +388,7 @@
       if (!output.isConnected) return;
       for (const q of stages) {
         const cell=output.querySelector(`[data-raid-result="${q.id}"]`);
+        if (!cell) return;
         try {
           const config={...bondConfig(),quest:q.id,base:q.bond,ap:q.ap,event:q.event,
             seconds:bond.pace[q.id]||bond.seconds,searchLimit:500};
@@ -399,8 +402,139 @@
     },20);
   }
 
-  function solveBond() {
+  let currentPlan=null, undoPlan=null;
+  const planBook=()=> (saved.plans??={})[region]??=[];
+  const signed=n=>(n>0?"+":"")+fmt(n);
+
+  function makePlan(result,support) {
+    const lineup=result.members.map(m=>[
+      m.front?"前":"后",m.row.servant.name,
+      [m.ce,m.grandCe,m.bondCe].filter(Boolean).map(c=>c.name).join(" / ")||"空",
+      m.useful
+    ]);
+    if (support.position!=="none") lineup.push([support.position==="front"?"前":"后",
+      "助战 "+bond.supportName,[...support.cards,support.dedicatedCard].filter(Boolean).map(c=>c.name).join(" / ")||"空",null]);
+    return {config:structuredClone(bond),lineup,score:result.score,total:result.useful,
+      budget:result.budget,cost:result.cost,complete:result.complete};
+  }
+
+  function renderBook() {
+    const plans=planBook(), now=currentPlan;
+    $("undo-plan").hidden=!undoPlan;
+    $("plan-book").hidden=!plans.length;
+    $("plan-book").querySelector("summary").textContent=`方案对比 · ${plans.length} / 5`;
+    $("plan-list").innerHTML=plans.map((p,i)=>{
+      const c=p.config, b=p.budget;
+      const comparable=now && c.goal===bond.goal && c.quest===bond.quest && c.base===bond.base &&
+        b.runs===now.budget.runs && b.tea===now.budget.tea && c.teaMultiplier===bond.teaMultiplier;
+      const diff=comparable ? `当前较此方案 ${signed(now.score-p.score)} 点 · COST ${signed(now.cost-p.cost)}`
+        : now?"关卡、目标或局数、茶壶条件不同，仅列出各自收益":"";
+      return `<article class="saved-plan">
+        <strong>${i+1} · ${esc(quests.get(c.quest)?.name||"自定义关卡")}</strong>
+        <div class="small">${esc(servants.get(c.goal)?.name||"全队")} ${fmt(p.score)} 点 · COST ${p.cost}/${c.cost}${p.complete?"":" · 搜索达上限"}</div>
+        <div class="small">${b.runs} 局 · 茶壶 ${b.tea} · 全队 ${fmt(p.total)} 点 · ${fmt(Math.round(p.total*60/b.seconds))} / 分钟</div>
+        <b class="small">${diff}</b>
+        <details><summary>队员与礼装</summary>${p.lineup.map(([pos,name,gear,value])=>
+          `<p class="small">${pos} · ${esc(name)} ${value===null?"":fmt(value)}<br>${esc(gear)}</p>`).join("")}</details>
+        <div class="plan-actions"><button data-restore="${i}">载入并重算</button><button class="text-button" data-drop="${i}">移除</button></div>
+      </article>`;
+    }).join("");
+  }
+
+  function clearResult() {
+    currentPlan=null;
+    $("pin-plan").disabled=true;
+    $("plan-note").textContent="";
+    $("bond-output").querySelectorAll("button,select,input").forEach(el=>el.disabled=true);
+    renderBook();
+  }
+
+  function rememberPlan() {
+    undoPlan=structuredClone(bond);
+  }
+
+  function memberActions(m,r,support) {
+    const s=m.row.servant, id=s.id;
+    const locked=["front","back"].includes(bond.rows.find(row=>row.id===id).position);
+    const sources=[];
+    function addCard(card,friend) {
+      for (const effect of E.activeEffects(card,bond.event,friend)) {
+        if (!E.matches(s.traits,effect.groups)) continue;
+        sources.push(`${friend?"助战":"自有"} · ${card.name} ${effect.rate?"+"+effect.rate/10+"%":""}${effect.flat?" +"+effect.flat+" 点":""}`);
+      }
+    }
+    support.cards.forEach(c=>addCard(c,true));
+    for (const member of r.members) {
+      addCard(member.ce,false);
+      addCard(member.grandCe,false);
+      if (member.row.maxBond) sources.push(`${member.row.servant.name} · 绊 15 +${bond.aura/10}%`);
+      if (member.row.teamBondRate) sources.push(`占星的旅途 +${member.row.teamBondRate/10}%`);
+    }
+    if (bond.rate || bond.flat) sources.push(`全队额外 +${bond.rate/10}% · +${bond.flat} 点`);
+    if (m.row.bonus) sources.push(`个人额外 +${m.row.bonus/10}%`);
+    const raw=m.perRun*(r.budget.runs+r.budget.tea*(bond.teaMultiplier-1));
+    const pos=bond.frontBonus?(m.front?20:0)+(bond.support==="front"?4:0):0;
+    return `<div class="member-tools">
+      <div class="plan-actions">
+        <button data-member="${id}" data-position="${locked?"auto":m.front?"front":"back"}">${locked?"解锁":m.front?"锁前排":"锁后排"}</button>
+        <button data-member="${id}" data-position="off"${bond.goal===id?" disabled":""}>${bond.goal===id?"目标从者":"排除重算"}</button>
+        <span class="small">COST ${s.cost+(m.ce?.cost||0)}</span>
+      </div>
+      <details><summary>收益明细${raw>m.useful?" · 溢出 "+fmt(raw-m.useful):""}${locked?" / 改礼装":""}</summary>
+        <p class="small">基础 ${fmt(bond.base)} · 站位 +${pos}% · 加成上限 ${bond.rateCap/10}%<br>
+        ${sources.map(esc).join("<br>")}<br>含茶壶 ${fmt(raw)} → 有效 ${fmt(m.useful)}</p>
+        ${locked?renderLockedGear(m.row):hint("锁定站位后可直接调整礼装。")}
+      </details></div>`;
+  }
+
+  $("pin-plan").onclick=()=>{
+    if (!currentPlan) return;
+    const plans=planBook();
+    $("plan-book").open=true;
+    if (plans.some(p=>JSON.stringify(p)===JSON.stringify(currentPlan))) {
+      $("plan-note").textContent="方案已保存";
+      return;
+    }
+    if (plans.length>=5) {
+      $("plan-note").textContent="已存满，请先移除一条";
+      return;
+    }
+    plans.unshift(currentPlan);
+    $("plan-note").textContent=persistState()?"已保存到本机":"仅本次有效，浏览器存储不可用";
+    renderBook();
+  };
+  $("bond").addEventListener("click",e=>{
+    const t=e.target.closest("button");
+    if (!t) return;
+    if (t.id==="mobile-solve") {
+      solveBond(true);
+    } else if (t.dataset.drop!==undefined) {
+      planBook().splice(Number(t.dataset.drop),1);
+      $("plan-note").textContent=persistState()?"已移除":"未能写入本机";
+      renderBook();
+    } else if (t.dataset.restore!==undefined || t.id==="undo-plan" || t.dataset.member) {
+      if (t.id==="undo-plan") {
+        if (!undoPlan) return;
+        bond=undoPlan;
+        undoPlan=null;
+      } else {
+        rememberPlan();
+        if (t.dataset.member) {
+          const id=Number(t.dataset.member);
+          bond.rows.find(row=>row.id===id).position=t.dataset.position;
+        } else {
+          bond=structuredClone(planBook()[Number(t.dataset.restore)].config);
+          $("plan-book").open=false;
+        }
+      }
+      save();
+      renderBond();
+    }
+  });
+
+  function solveBond(scroll=false) {
     const out = $("bond-output"), button = $("solve-bond");
+    clearResult();
     button.disabled = true;
     out.innerHTML = hint("正在搜索队伍和礼装…");
     const snapshot = bond;
@@ -426,7 +560,8 @@
             html += `<div class="team-line"><div class="icon-label">${icon(m.row.servant,"servant")}<div><strong>${esc(m.row.servant.name)}</strong>
               ${m.row.servant.formName?`<div class="small">${esc(m.row.servant.formName)} · COST ${m.row.servant.cost}${m.row.teamBondRate?` · 全队羁绊 +${m.row.teamBondRate/10}%`:""}</div>`:""}
               <div class="small">${fmt(m.perRun)} / 局${m.row.maxBond?"，绊 15 已满":""}</div></div></div><span class="points">+${fmt(m.useful)}</span>
-              <div class="team-gear small">${gear}</div></div>`;
+              <div class="team-gear small">${gear}</div>
+              ${memberActions(m,r,support)}</div>`;
           }
           if (friend) {
             const s=findServant(bond.supportName);
@@ -438,14 +573,21 @@
           : '<p class="hint warning">礼装组合达到搜索上限。显示已找到的最佳队伍。缩小礼装池可验证全局最优。</p>';
         if (bond.demo) html += '<p class="hint warning">此结果使用演示配置。</p>';
         out.innerHTML = html;
+        currentPlan=makePlan(r,support);
+        $("pin-plan").disabled=false;
+        renderBook();
       } catch (error) { out.innerHTML = fail(error.message); }
-      finally { button.disabled = false; }
+      finally {
+        button.disabled = false;
+        if (scroll===true) $("bond-result-title").scrollIntoView({block:"start"});
+      }
     },20);
   }
 
   for (const id of ["bond-settings","damage-form"]) $(id).addEventListener("submit",(e)=>e.preventDefault());
   $("region").addEventListener("change",()=>{
     save();
+    undoPlan=null;
     region = $("region").value;
     bindRegion();
     save();
@@ -479,11 +621,19 @@
       r[k]=t.type==="checkbox"?t.checked:["position","form"].includes(k)?t.value:k==="room"?(t.value===""?null:Math.trunc(num(t.value,0,0))):Math.round(num(t.value,0,0)*10);
       if (["position","grand","form","journey"].includes(k)) renderRoster();
     } else if (t.dataset.gearServant || t.dataset.combatCost) {
+      const quick=t.closest("#bond-output");
+      if (quick) rememberPlan();
       const r=bond.rows.find((row)=>row.id===Number(t.dataset.gearServant||t.dataset.combatCost));
       if (t.dataset.combatCost) r.combatCost=Math.trunc(num(t.value,12,0,30));
       else {
         r[t.dataset.gearKey]=Number(t.value);
         if (t.dataset.gearKey==="lockedCe") renderRoster();
+      }
+      if (quick) {
+        renderRoster();
+        stale(true);
+        solveBond();
+        return;
       }
     } else if (t.dataset.ownedCe || t.dataset.mlbCe) {
       const key=t.dataset.ownedCe?"cards":"unmlb", id=Number(t.dataset.ownedCe||t.dataset.mlbCe);
@@ -529,7 +679,7 @@
   $("bond").addEventListener("keydown",(e)=>{
     if (e.key==="Enter"&&e.target.id==="roster-lookup") { e.preventDefault(); $("roster-add").click(); }
   });
-  $("bond-reset").addEventListener("click",()=>{ bond=defaultBond();save();renderBond(); });
+  $("bond-reset").addEventListener("click",()=>{ undoPlan=null;bond=defaultBond();save();renderBond(); });
   $("export-agent").addEventListener("click",()=>{
     const exportData = {version:1, region, ...bondConfig()};
     const url=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:"application/json"}));

@@ -184,3 +184,22 @@ button.game-icon:hover { border-color: var(--accent); }
   .condition-picker > input { grid-column: 1 / -1; }
   .scroll-table th, .scroll-table td { padding-inline: .32rem; }
 }
+
+.plan-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:6px 0; }
+.plan-actions button { font-size:.8rem; min-height:32px; padding:4px 10px; }
+.member-tools { grid-column:1 / -1; min-width:0; }
+.member-tools details, .saved-plan details { margin:4px 0; padding:0; border:none; }
+.member-tools summary, .saved-plan summary { font-size:.8rem; }
+.member-tools .fields { grid-template-columns:minmax(0,1fr); }
+#plan-book { margin-bottom:14px; }
+.saved-plan { padding:12px; margin-top:10px; border-radius:10px; background:var(--wash); overflow-wrap:anywhere; }
+.saved-plan b { color:var(--accent); }
+#bond-result-title { scroll-margin-top:24px; }
+.mobile-solve { display:none; }
+@media (max-width:880px) {
+  .mobile-solve { display:block; width:100%; margin-bottom:12px; }
+}
+@media (min-width:881px) {
+  #bond .result-attached { max-height:calc(100vh - 40px); overflow:auto; }
+  #bond .result-attached > .section-head { position:sticky; top:-26px; z-index:2; background:var(--surface); padding-block:10px; }
+}
